@@ -138,6 +138,95 @@ def test_storage_wait_leaves_the_game_thread_free(cluster):
     assert a1.entries() == ["Held"]
 
 
+class Held:
+    """Another process holds the player's lock file for held_s, as a node on the
+    far end of a slow network mount would"""
+
+    def __init__(self, held_s: float):
+        path = NODES[0].storage / "Players" / f"{CLIENT_A.steam_id}.xml.lock"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.file = open(path, "a+b")
+        fcntl.lockf(self.file, fcntl.LOCK_EX, 1, 0)
+        self.timer = threading.Timer(
+            held_s, fcntl.lockf, (self.file, fcntl.LOCK_UN, 1, 0)
+        )
+
+    def __enter__(self):
+        self.timer.start()
+        return self
+
+    def __exit__(self, *_):
+        self.timer.join()
+        self.file.close()
+
+
+def store_async(player: Player, name: str) -> str:
+    """HangarHooks.StoreAsync, as Octahedron's shipyard calls it (SE-2286)"""
+    reply = player.probe("storeasync", f'"{name}"', CLIENT_A.steam_id, *SITE)
+    return reply.removeprefix("Probe storeasync: ")
+
+
+def store_result(player: Player) -> str:
+    return wait_until(
+        lambda: (r := player.probe("storelast").removeprefix("Probe storelast: "))
+        != "running"
+        and r,
+        30,
+        "the store's result",
+    )
+
+
+def test_store_hook_leaves_the_game_thread_free(cluster):
+    """The store hook answers at once and stores on a worker: the ship stays in
+    the world, and can't be stored a second time, until the entry is written;
+    then it leaves the world (SE-2286)"""
+    a1 = cluster.a1
+    cluster.paste(a1, "Yard")
+    held_s = 3.0
+    with Held(held_s):
+        start = time.monotonic()
+        assert store_async(a1, "Yard") == "running"
+        answered_s = time.monotonic() - start
+        assert cluster.grid(a1, "Yard") == 1
+        again = a1.probe("storeasync", '"Yard"', CLIENT_A.steam_id, *SITE)
+        assert "already being stored" in again, again
+    print(
+        f"store hook answered in {answered_s:.2f} s while the lock was held {held_s} s"
+    )
+    assert answered_s < held_s - 0.5, answered_s
+    assert store_result(a1) == "stored=True|full=False|error=", a1.probe("storelast")
+    assert cluster.grid(a1, "Yard") == 0
+    assert a1.entries() == ["Yard"]
+
+
+def test_failed_store_keeps_the_ship(cluster):
+    """A store that can't get the record (the lock wait runs out) leaves the
+    ship in the world and the Hangar as it was"""
+    a1 = cluster.a1
+    cluster.paste(a1, "Stuck")
+    with Held(8.0):
+        assert store_async(a1, "Stuck") == "running"
+        result = store_result(a1)
+    assert result.startswith("stored=False|full=False|error="), result
+    assert cluster.grid(a1, "Stuck") == 1
+    assert a1.entries() == []
+
+
+def test_ship_changed_during_store_stays(cluster):
+    """A ship that changes while its store runs stays in the world, and its
+    entry goes again, so the player keeps one copy, the one they changed"""
+    a1 = cluster.a1
+    cluster.paste(a1, "Busy")
+    with Held(3.0):
+        assert store_async(a1, "Busy") == "running"
+        assert a1.probe("grind", '"Busy"') == "Probe grind: done"
+    result = store_result(a1)
+    assert result.startswith("stored=False") and "changed" in result, result
+    assert cluster.grid(a1, "Busy") == 1
+    wait_until(lambda: a1.entries() == [], 15, "the entry taken back")
+    assert list((NODES[0].storage / "GridBlobs").rglob("*.sbc")) == []
+
+
 def claim(state, entry_id: str, minutes_ago: float) -> None:
     """Makes a load's claim on an entry the record's only claim, as a node
     that is spawning it would write it"""

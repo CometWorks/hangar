@@ -112,6 +112,7 @@ public class Plugin : IPlugin, ICommonPlugin
             {
                 Log.Debug("Disposing");
                 GridSpheres.Dispose();
+                StoresInFlight.Dispose();
                 if (_config != null)
                 {
                     _config.PropertyChanged -= ConfigChanged;
@@ -183,6 +184,7 @@ public class Plugin : IPlugin, ICommonPlugin
 
         PatchHelpers.PatchUpdates();
         GridSpheres.Update(Tick, HangarStorage.PluginId);
+        StoresInFlight.Update(Tick, HangarStorage.PluginId);
     }
 
     private void ConfigChanged(object sender, PropertyChangedEventArgs e)
