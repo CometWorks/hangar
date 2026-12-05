@@ -327,6 +327,13 @@ class Server:
         log = self.config / "info.log"
         return log.read_text(errors="replace") if log.exists() else ""
 
+    def game_log(self) -> str:
+        """The game's log, where the plugin logs to"""
+        return "".join(
+            log.read_text(errors="replace")
+            for log in self.data.glob("SpaceEngineersDedicated*.log")
+        )
+
 
 # ---------------------------------------------------------------------------
 # Clients

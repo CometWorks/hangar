@@ -219,6 +219,7 @@ def test_legacy_entries_keep_hangar_off_a_node(cluster):
     session.join_all([(CLIENT_A2, node)])
 
     assert Player(CLIENT_A2, world.PLAYER_A).hangar("list") == "Hangar is not loaded."
-    assert "must be migrated" in node.loader_log()
+    # Logged as critical; the exception doesn't escape the plugin's Init
+    assert "must be migrated" in node.game_log()
     # The other node is unaffected
     assert cluster.a1.hangar("list") == "Your hangar is empty."
