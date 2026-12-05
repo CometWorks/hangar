@@ -343,8 +343,9 @@ def test_failed_saves_do_not_start_the_cooldown(cluster):
     assert saved_id(a1.hangar("save Retry"))
     assert cluster.grid(a1, "Retry") == 0
     assert cooldown_started(cluster)
-    cluster.paste(a1, "Second")
-    assert a1.hangar("save Second") == "Save cooldown active for 60 more minutes."
+    # A name the next test does not paste: this grid stays in the world
+    cluster.paste(a1, "Later")
+    assert a1.hangar("save Later") == "Save cooldown active for 60 more minutes."
 
 
 def test_command_during_a_running_one_is_refused(cluster):
