@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Serialization;
@@ -13,7 +14,8 @@ namespace ServerPlugin;
 
 /// <summary>
 /// A player's hangar record: their entries, their last save for the cooldown, and the entries a
-/// load has claimed. Version is the store's: a replace succeeds only over the version it read.
+/// load has claimed. Version is the store's and opaque, not part of the record: a replace succeeds
+/// only over the version it read.
 /// </summary>
 // Operational state stays outside PluginSdk configuration: cluster nodes must keep the same canonical config.
 public sealed class HangarPlayerState
@@ -21,7 +23,9 @@ public sealed class HangarPlayerState
     public List<HangarEntry> Entries { get; set; } = new List<HangarEntry>();
     public string LastSaveUtc { get; set; }
     public List<HangarClaim> Claims { get; set; } = new List<HangarClaim>();
-    public long Version { get; set; }
+
+    [XmlIgnore]
+    public string Version { get; set; }
 }
 
 /// <summary>
@@ -111,25 +115,22 @@ internal sealed class FileHangarStore : IHangarStore
     public Task<HangarPlayerState> ReadPlayer(ulong steamId) =>
         Task.FromResult(Read(PathFor(steamId)));
 
+    // The record with its version, the SHA-256 of the file
     private static HangarPlayerState Read(string path)
     {
-        HangarPlayerState state;
+        byte[] bytes;
         try
         {
-            using var file = new FileStream(
-                path,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.ReadWrite | FileShare.Delete
-            );
-            state = (HangarPlayerState)Serializer.Deserialize(file);
+            bytes = File.ReadAllBytes(path);
         }
         catch (FileNotFoundException)
         {
             return new HangarPlayerState();
         }
+        var state = (HangarPlayerState)Serializer.Deserialize(new MemoryStream(bytes));
         state.Entries ??= new List<HangarEntry>();
         state.Claims ??= new List<HangarClaim>();
+        state.Version = Convert.ToHexString(SHA256.HashData(bytes));
         return state;
     }
 
@@ -144,16 +145,7 @@ internal sealed class FileHangarStore : IHangarStore
                 {
                     if (Read(path).Version != state.Version)
                         return Task.FromResult(false);
-                    state.Version++;
-                    try
-                    {
-                        Write(path, state);
-                    }
-                    catch
-                    {
-                        state.Version--;
-                        throw;
-                    }
+                    state.Version = Write(path, state);
                     return Task.FromResult(true);
                 }
                 finally
@@ -192,8 +184,12 @@ internal sealed class FileHangarStore : IHangarStore
         }
     }
 
-    private static void Write(string path, HangarPlayerState state)
+    // Writes the record and returns its new version
+    private static string Write(string path, HangarPlayerState state)
     {
+        var bytes = new MemoryStream();
+        Serializer.Serialize(bytes, state);
+        var content = bytes.ToArray();
         var temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
         try
         {
@@ -206,7 +202,7 @@ internal sealed class FileHangarStore : IHangarStore
                 )
             )
             {
-                Serializer.Serialize(output, state);
+                output.Write(content, 0, content.Length);
                 output.Flush(true);
             }
             if (File.Exists(path))
@@ -219,6 +215,7 @@ internal sealed class FileHangarStore : IHangarStore
             if (File.Exists(temporary))
                 File.Delete(temporary);
         }
+        return Convert.ToHexString(SHA256.HashData(content));
     }
 
     public Task PutBlob(string key, byte[] content)
@@ -314,9 +311,14 @@ internal sealed class ConfigHangarStore : IHangarStore
     // Claims and versions need no persistence here: one process, one thread
     private readonly Dictionary<ulong, List<HangarClaim>> claims =
         new Dictionary<ulong, List<HangarClaim>>();
-    private readonly Dictionary<ulong, long> versions = new Dictionary<ulong, long>();
+    private readonly Dictionary<ulong, int> versions = new Dictionary<ulong, int>();
 
     internal ConfigHangarStore(Plugin plugin) => this.plugin = plugin;
+
+    private string Version(ulong steamId) =>
+        versions.TryGetValue(steamId, out var count)
+            ? count.ToString(CultureInfo.InvariantCulture)
+            : null;
 
     private PluginConfig Config => plugin.PluginConfig;
 
@@ -342,17 +344,17 @@ internal sealed class ConfigHangarStore : IHangarStore
                 Claims = claims.TryGetValue(steamId, out var held)
                     ? held.ToList()
                     : new List<HangarClaim>(),
-                Version = versions.TryGetValue(steamId, out var version) ? version : 0,
+                Version = Version(steamId),
             }
         );
     }
 
     public Task<bool> ReplacePlayer(ulong steamId, HangarPlayerState state)
     {
-        var current = versions.TryGetValue(steamId, out var version) ? version : 0;
-        if (current != state.Version)
+        if (Version(steamId) != state.Version)
             return Task.FromResult(false);
-        state.Version = versions[steamId] = current + 1;
+        versions[steamId] = versions.TryGetValue(steamId, out var count) ? count + 1 : 1;
+        state.Version = Version(steamId);
         claims[steamId] = state.Claims.ToList();
 
         var owner = steamId.ToString(CultureInfo.InvariantCulture);

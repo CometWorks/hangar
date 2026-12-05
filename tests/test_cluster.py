@@ -140,7 +140,7 @@ def test_storage_wait_leaves_the_game_thread_free(cluster):
 
 def claim(state, entry_id: str, minutes_ago: float) -> None:
     """Makes a load's claim on an entry the record's only claim, as a node
-    that is spawning it would write it, and bumps the record's version"""
+    that is spawning it would write it"""
     from datetime import datetime, timedelta, timezone
     import xml.etree.ElementTree as ET
 
@@ -154,11 +154,6 @@ def claim(state, entry_id: str, minutes_ago: float) -> None:
     ET.SubElement(item, "Token").text = "test"
     at = datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)
     ET.SubElement(item, "Utc").text = at.isoformat()
-    version = root.find("Version")
-    if version is None:
-        version = ET.SubElement(root, "Version")
-        version.text = "0"
-    version.text = str(int(version.text) + 1)
     tree.write(state)
 
 
