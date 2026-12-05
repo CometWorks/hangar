@@ -11,9 +11,12 @@ replace the standalone server and run last.
 
 from __future__ import annotations
 
+import fcntl
 import itertools
 import os
 import shutil
+import threading
+import time
 
 import pytest
 
@@ -94,6 +97,45 @@ def test_entry_saved_on_one_node_loads_on_the_other(cluster):
     assert cluster.grid(a2, "Traveller") == 1
     assert a1.hangar("list") == "Your hangar is empty."
     assert list((NODES[0].storage / "GridBlobs").rglob("*.sbc")) == []
+
+
+def test_storage_wait_leaves_the_game_thread_free(cluster):
+    """A save that waits on the shared storage doesn't hold up the game thread
+    (SE-2279). Another process holds the player's lock file for a while, as a
+    node on the far end of a slow network mount would: the node keeps answering
+    other commands meanwhile, and the save goes through once the lock is free."""
+    a1 = cluster.a1
+    cluster.paste(a1, "Held")
+    lock_path = NODES[0].storage / "Players" / f"{CLIENT_A.steam_id}.xml.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    held_s = 3.0
+    with open(lock_path, "a+b") as lock:
+        fcntl.lockf(lock, fcntl.LOCK_EX, 1, 0)
+        released = threading.Timer(held_s, fcntl.lockf, (lock, fcntl.LOCK_UN, 1, 0))
+        released.start()
+        try:
+            before = a1.mark()
+            a1.api.send_chat("!hangar save Held")
+            start = time.monotonic()
+            assert cluster.grid(a1, "Held") == 1
+            answered_s = time.monotonic() - start
+            reply = wait_until(
+                lambda: [
+                    t for s, t in a1.chat_since(before) if s in ("hangar", "Hangar")
+                ],
+                20,
+                "the save reply",
+            )
+        finally:
+            released.join()
+    print(
+        f"game thread answered in {answered_s:.2f} s while the lock was held {held_s} s"
+    )
+    # A probe reply takes QUIET_S plus a round trip; a stalled game thread takes the held time
+    assert answered_s < held_s - 0.5, answered_s
+    saved_id(reply[0])
+    assert cluster.grid(a1, "Held") == 0
+    assert a1.entries() == ["Held"]
 
 
 def test_state_is_in_the_shared_storage(cluster):

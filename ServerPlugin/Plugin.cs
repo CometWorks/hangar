@@ -86,8 +86,19 @@ public class Plugin : IPlugin, ICommonPlugin
             Log.Warning(exception, "Failed to register Hangar chat commands.");
         }
 
-        Storage = new HangarStorage(this);
-        Storage.EnsureStorage();
+        try
+        {
+            Storage = new HangarStorage(this);
+            Storage.EnsureStorage();
+        }
+        catch (Exception exception)
+        {
+            // Commands answer that Hangar is not loaded
+            Storage = null;
+            Log.Critical(exception, "Hangar storage is not available, Hangar is off");
+            _failed = true;
+            return;
+        }
         _config.PropertyChanged += ConfigChanged;
 
         _initialized = true;

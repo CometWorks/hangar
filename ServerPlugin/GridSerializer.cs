@@ -13,7 +13,11 @@ namespace ServerPlugin;
 
 public static class GridSerializer
 {
-    public static bool Save(string path, string blueprintName, IEnumerable<MyCubeGrid> grids)
+    // The grids as a blueprint, on the game thread; Write puts it into a file on any thread
+    public static MyObjectBuilder_Definitions Snapshot(
+        string blueprintName,
+        IEnumerable<MyCubeGrid> grids
+    )
     {
         var definition =
             MyObjectBuilderSerializerKeen.CreateNewObject<MyObjectBuilder_ShipBlueprintDefinition>();
@@ -27,7 +31,11 @@ public static class GridSerializer
         var definitions =
             MyObjectBuilderSerializerKeen.CreateNewObject<MyObjectBuilder_Definitions>();
         definitions.ShipBlueprints = new[] { definition };
+        return definitions;
+    }
 
+    public static bool Write(string path, MyObjectBuilder_Definitions definitions)
+    {
         Directory.CreateDirectory(Path.GetDirectoryName(path) ?? ".");
         return MyObjectBuilderSerializerKeen.SerializeXML(path, false, definitions);
     }

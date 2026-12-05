@@ -11,6 +11,27 @@ namespace ServerPlugin;
 
 public abstract class HangarCommandModule : CommandModule
 {
+    // The reply comes when Hangar's storage answered, which in a cluster runs off the game thread
+    private Action<string> Replier()
+    {
+        var context = Context;
+        return text =>
+        {
+            if (!string.IsNullOrEmpty(text))
+                context.Respond(text);
+        };
+    }
+
+    private Action<IEnumerable<string>> LinesReplier()
+    {
+        var reply = Replier();
+        return lines =>
+        {
+            foreach (var line in lines)
+                reply(line);
+        };
+    }
+
     protected IEnumerable<string> ListEntries()
     {
         if (!TryGetPlugin(out var plugin, out var error))
@@ -18,11 +39,17 @@ public abstract class HangarCommandModule : CommandModule
         if (!TryGetPlayerCaller(out var steamId, out _, out _, out error))
             return new[] { error };
 
-        var entries = plugin.Storage.ListPlayerEntries(steamId);
-        if (entries.Count == 0)
-            return new[] { "Your hangar is empty." };
-
-        return entries.Select((entry, index) => plugin.Storage.Describe(entry, index + 1)).ToList();
+        var reply = LinesReplier();
+        plugin.Storage.ListPlayerEntries(
+            steamId,
+            (entries, failure) =>
+                reply(
+                    failure != null ? new[] { failure }
+                    : entries.Count == 0 ? new[] { "Your hangar is empty." }
+                    : entries.Select((entry, index) => plugin.Storage.Describe(entry, index + 1))
+                )
+        );
+        return Array.Empty<string>();
     }
 
     protected IEnumerable<string> EntryInfo(string selector)
@@ -32,9 +59,23 @@ public abstract class HangarCommandModule : CommandModule
         if (!TryGetPlayerCaller(out var steamId, out _, out _, out error))
             return new[] { error };
 
-        return plugin.Storage.TryResolvePlayerEntry(steamId, selector, out var entry, out error)
-            ? plugin.Storage.DescribeDetails(entry).ToList()
-            : new[] { error };
+        var reply = LinesReplier();
+        plugin.Storage.ListPlayerEntries(
+            steamId,
+            (entries, failure) =>
+                reply(
+                    failure != null ? new[] { failure }
+                    : HangarStorage.TryResolvePlayerEntry(
+                        entries,
+                        selector,
+                        out var entry,
+                        out var why
+                    )
+                        ? plugin.Storage.DescribeDetails(entry)
+                    : new[] { why }
+                )
+        );
+        return Array.Empty<string>();
     }
 
     protected string SaveEntry(string gridNameOrEntityId)
@@ -53,17 +94,15 @@ public abstract class HangarCommandModule : CommandModule
         )
             return error;
 
-        return plugin.Storage.TrySavePlayerGrid(
+        plugin.Storage.SavePlayerGrid(
             steamId,
             identityId,
             callerName,
             character,
             gridNameOrEntityId,
-            out var entry,
-            out error
-        )
-            ? $"Saved {entry.GridName} to hangar as {entry.Id.Substring(0, HangarStorage.ShownIdLength)}."
-            : error;
+            Replier()
+        );
+        return null;
     }
 
     // The SDK drops arguments beyond the parameters, so the selector is taken as params and
@@ -95,29 +134,61 @@ public abstract class HangarCommandModule : CommandModule
 
         if (!TryGetPlayerCaller(out var steamId, out _, out _, out error))
             return error;
-        if (!plugin.Storage.TryResolvePlayerEntry(steamId, selector, out var entry, out error))
-            return error;
 
-        var context = Context;
-        GridSpheres.Around(
-            HangarStorage.PluginId,
-            new Vector3D(entry.OriginalX, entry.OriginalY, entry.OriginalZ),
-            HangarStorage.FreeSpotReach * 2,
-            spheres =>
+        var reply = Replier();
+        var caller = Context.Caller;
+        plugin.Storage.ListPlayerEntries(
+            steamId,
+            (entries, failure) =>
             {
-                try
+                if (failure != null)
                 {
-                    context.Respond(
-                        spheres == null
-                            ? "Can't see what is at that spot right now. Try again in a moment."
-                            : LoadEntry(plugin, selector, false, spheres)
-                    );
+                    reply(failure);
+                    return;
                 }
-                catch (Exception exception)
+                if (
+                    !HangarStorage.TryResolvePlayerEntry(
+                        entries,
+                        selector,
+                        out var entry,
+                        out var why
+                    )
+                )
                 {
-                    plugin.Log.Error(exception, "Hangar load failed");
-                    context.Respond("Hangar load failed.");
+                    reply(why);
+                    return;
                 }
+
+                GridSpheres.Around(
+                    HangarStorage.PluginId,
+                    new Vector3D(entry.OriginalX, entry.OriginalY, entry.OriginalZ),
+                    HangarStorage.FreeSpotReach * 2,
+                    spheres =>
+                    {
+                        try
+                        {
+                            if (spheres == null)
+                                reply(
+                                    "Can't see what is at that spot right now. Try again in a moment."
+                                );
+                            else
+                                plugin.Storage.LoadPlayerGrid(
+                                    steamId,
+                                    caller.IdentityId,
+                                    null,
+                                    selector,
+                                    false,
+                                    spheres,
+                                    reply
+                                );
+                        }
+                        catch (Exception exception)
+                        {
+                            plugin.Log.Error(exception, "Hangar load failed");
+                            reply("Hangar load failed.");
+                        }
+                    }
+                );
             }
         );
         return null;
@@ -145,24 +216,16 @@ public abstract class HangarCommandModule : CommandModule
                 return error;
         }
 
-        if (
-            !plugin.Storage.TryLoadPlayerGrid(
-                steamId,
-                identityId,
-                character,
-                selector,
-                nearPlayer,
-                spheres,
-                out var entry,
-                out var moved,
-                out error
-            )
-        )
-            return error;
-
-        return moved > 0
-            ? $"Loaded {entry.GridName} from hangar, {moved:0} m from where it was saved as that spot is taken."
-            : $"Loaded {entry.GridName} from hangar.";
+        plugin.Storage.LoadPlayerGrid(
+            steamId,
+            identityId,
+            character,
+            selector,
+            nearPlayer,
+            spheres,
+            Replier()
+        );
+        return null;
     }
 
     protected string RemoveEntry(string selector, string[] more)
@@ -173,9 +236,8 @@ public abstract class HangarCommandModule : CommandModule
         if (!TryGetPlayerCaller(out var steamId, out _, out _, out error))
             return error;
 
-        return plugin.Storage.TryRemovePlayerEntry(steamId, selector, out var entry, out error)
-            ? $"Removed {entry.GridName} from hangar."
-            : error;
+        plugin.Storage.RemovePlayerEntry(steamId, selector, Replier());
+        return null;
     }
 
     protected IEnumerable<string> StatusLines()
@@ -184,23 +246,34 @@ public abstract class HangarCommandModule : CommandModule
             return new[] { error };
 
         var config = plugin.PluginConfig;
-        var counts = plugin.Storage.Counts;
-        return new[]
-        {
-            $"enabled: {config.Enabled}",
-            $"storage_root: {plugin.Storage.StorageRoot}",
-            $"entries: {counts.Entries}",
-            $"cooldowns: {counts.Cooldowns}",
-            $"include_connected_grids: {config.IncludeConnectedGrids}",
-            $"remove_original_on_save: {config.RemoveOriginalOnSave}",
-            $"default_load_mode: {config.DefaultLoadMode}",
-            $"players_may_choose_load_place: {config.PlayersMayChooseLoadPlace}",
-            $"load_clear_of_grid_spheres: {config.LoadClearOfGridSpheres}",
-            $"admin_safe_zones_only: {config.AdminSafeZonesOnly}",
-            $"block_vanilla_grid_storage: {config.BlockVanillaGridStorage}",
-            $"block_vanilla_hangar_commands: {config.BlockVanillaHangarCommands}",
-            $"blocked_hangar_roots: {string.Join(", ", config.BlockedHangarCommandRoots)}",
-        };
+        var reply = LinesReplier();
+        plugin.Storage.Counts(
+            (counts, failure) =>
+            {
+                if (failure != null)
+                    plugin.Log.Error(failure, "Hangar storage failed");
+                var shown = failure == null ? null : "unavailable";
+                reply(
+                    new[]
+                    {
+                        $"enabled: {config.Enabled}",
+                        $"storage_root: {plugin.Storage.StorageRoot}",
+                        $"entries: {shown ?? counts.Entries.ToString()}",
+                        $"cooldowns: {shown ?? counts.Cooldowns.ToString()}",
+                        $"include_connected_grids: {config.IncludeConnectedGrids}",
+                        $"remove_original_on_save: {config.RemoveOriginalOnSave}",
+                        $"default_load_mode: {config.DefaultLoadMode}",
+                        $"players_may_choose_load_place: {config.PlayersMayChooseLoadPlace}",
+                        $"load_clear_of_grid_spheres: {config.LoadClearOfGridSpheres}",
+                        $"admin_safe_zones_only: {config.AdminSafeZonesOnly}",
+                        $"block_vanilla_grid_storage: {config.BlockVanillaGridStorage}",
+                        $"block_vanilla_hangar_commands: {config.BlockVanillaHangarCommands}",
+                        $"blocked_hangar_roots: {string.Join(", ", config.BlockedHangarCommandRoots)}",
+                    }
+                );
+            }
+        );
+        return Array.Empty<string>();
     }
 
     protected string EnablePlugin()
