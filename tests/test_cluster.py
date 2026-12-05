@@ -101,13 +101,12 @@ def test_entry_saved_on_one_node_loads_on_the_other(cluster):
 
 def test_storage_wait_leaves_the_game_thread_free(cluster):
     """A save that waits on the shared storage doesn't hold up the game thread
-    (SE-2279). Another process holds the store's write lock for a while, as a
-    slow storage would: the node keeps answering other commands meanwhile, and
-    the save goes through once the lock is free. The lock is the one the Plugin
-    SDK's file backend takes for a write (SE-2282)."""
+    (SE-2279). Another process holds the player's lock file for a while, as a
+    node on the far end of a slow network mount would: the node keeps answering
+    other commands meanwhile, and the save goes through once the lock is free."""
     a1 = cluster.a1
     cluster.paste(a1, "Held")
-    lock_path = rig.SHARED / ".storage-local.lock"
+    lock_path = NODES[0].storage / "Players" / f"{CLIENT_A.steam_id}.xml.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     held_s = 3.0
     with open(lock_path, "a+b") as lock:
@@ -140,12 +139,11 @@ def test_storage_wait_leaves_the_game_thread_free(cluster):
 
 
 class Held:
-    """Another process holds the store's write lock for held_s, as a slow
-    storage would. The lock is the one the Plugin SDK's file backend takes for
-    a write: the first byte of .storage-local.lock in the shared root (SE-2282)."""
+    """Another process holds the player's lock file for held_s, as a node on the
+    far end of a slow network mount would"""
 
     def __init__(self, held_s: float):
-        path = rig.SHARED / ".storage-local.lock"
+        path = NODES[0].storage / "Players" / f"{CLIENT_A.steam_id}.xml.lock"
         path.parent.mkdir(parents=True, exist_ok=True)
         self.file = open(path, "a+b")
         fcntl.lockf(self.file, fcntl.LOCK_EX, 1, 0)
@@ -184,8 +182,7 @@ def test_store_hook_leaves_the_game_thread_free(cluster):
     then it leaves the world (SE-2286)"""
     a1 = cluster.a1
     cluster.paste(a1, "Yard")
-    # Three probe calls, a second each, fit inside the hold; the store's own lock wait is 5 s
-    held_s = 4.5
+    held_s = 3.0
     with Held(held_s):
         start = time.monotonic()
         assert store_async(a1, "Yard") == "running"
@@ -205,12 +202,11 @@ def test_store_hook_leaves_the_game_thread_free(cluster):
 
 
 def test_failed_store_keeps_the_ship(cluster):
-    """A store that can't get the record (the lock wait runs out, and so do the
-    store's own retries, 15 s in all) leaves the ship in the world and the
-    Hangar as it was"""
+    """A store that can't get the record (the lock wait runs out) leaves the
+    ship in the world and the Hangar as it was"""
     a1 = cluster.a1
     cluster.paste(a1, "Stuck")
-    with Held(20.0):
+    with Held(8.0):
         assert store_async(a1, "Stuck") == "running"
         result = store_result(a1)
     assert result.startswith("stored=False|full=False|error="), result
@@ -309,10 +305,9 @@ def test_failed_saves_do_not_start_the_cooldown(cluster):
     cluster.configure(SaveCooldownMinutes=60)
     cluster.paste(a1, "Retry")
 
-    # Storage unavailable: the record stays locked past the store's retries
-    with Held(20.0):
-        before = send(a1, "!hangar save Retry")
-        failed = reply(a1, before, 40)
+    # Storage unavailable: the record stays locked past the lock wait
+    with Held(8.0):
+        failed = a1.hangar("save Retry")
     assert failed in STORAGE_FAILED, failed
     assert cluster.grid(a1, "Retry") == 1
     assert not cooldown_started(cluster)
@@ -348,7 +343,7 @@ def test_failed_saves_do_not_start_the_cooldown(cluster):
     assert saved_id(a1.hangar("save Retry"))
     assert cluster.grid(a1, "Retry") == 0
     assert cooldown_started(cluster)
-    # Not "Second": the next test pastes that name and counts it
+    # A name the next test does not paste: this grid stays in the world
     cluster.paste(a1, "Later")
     assert a1.hangar("save Later") == "Save cooldown active for 60 more minutes."
 
@@ -363,13 +358,13 @@ def test_command_during_a_running_one_is_refused(cluster):
     cluster.paste(a1, "Second")
 
     # The first fails: the refused second sets nothing, and a retry is accepted
-    with Held(20.0):
+    with Held(8.0):
         before = send(a1, "!hangar save First")
         time.sleep(1)
         busy = a1.hangar("save Second")
         assert "still busy" in busy, busy
         assert "still busy" in a1.hangar("load"), "a load is refused too"
-    assert reply(a1, before, 40) in STORAGE_FAILED
+    assert reply(a1, before) in STORAGE_FAILED
     assert not cooldown_started(cluster)
     assert sorted(n for n in ("First", "Second") if cluster.grid(a1, n)) == [
         "First",
