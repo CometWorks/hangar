@@ -138,6 +138,52 @@ def test_storage_wait_leaves_the_game_thread_free(cluster):
     assert a1.entries() == ["Held"]
 
 
+def claim(state, entry_id: str, minutes_ago: float) -> None:
+    """Makes a load's claim on an entry the record's only claim, as a node
+    that is spawning it would write it, and bumps the record's version"""
+    from datetime import datetime, timedelta, timezone
+    import xml.etree.ElementTree as ET
+
+    tree = ET.parse(state)
+    root = tree.getroot()
+    for old in root.findall("Claims"):
+        root.remove(old)
+    claims = ET.SubElement(root, "Claims")
+    item = ET.SubElement(claims, "HangarClaim")
+    ET.SubElement(item, "EntryId").text = entry_id
+    ET.SubElement(item, "Token").text = "test"
+    at = datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)
+    ET.SubElement(item, "Utc").text = at.isoformat()
+    version = root.find("Version")
+    if version is None:
+        version = ET.SubElement(root, "Version")
+        version.text = "0"
+    version.text = str(int(version.text) + 1)
+    tree.write(state)
+
+
+def test_claimed_entry_loads_nowhere_else(cluster):
+    """An entry another node's load has claimed is out of the list and can't
+    be loaded or removed here, so a grid can't come back twice (SE-2279). A
+    claim older than 30 minutes is from a load that died and no longer counts."""
+    a1, a2 = cluster.a1, cluster.a2
+    cluster.paste(a1, "Claimed")
+    saved_id(a1.hangar("save Claimed"))
+    entry_id = a1.entry_id()
+
+    claim(cluster.state, entry_id, minutes_ago=1)
+    assert a2.hangar("list") == "Your hangar is empty."
+    assert a2.hangar("load Claimed") == "Your hangar is empty."
+    assert a2.hangar("remove Claimed") == "Your hangar is empty."
+    assert cluster.grid(a2, "Claimed") == 0
+
+    claim(cluster.state, entry_id, minutes_ago=31)
+    assert a2.entries() == ["Claimed"]
+    assert a2.hangar("load Claimed") == "Loaded Claimed from hangar."
+    assert cluster.grid(a2, "Claimed") == 1
+    assert a1.hangar("list") == "Your hangar is empty."
+
+
 def test_state_is_in_the_shared_storage(cluster):
     a1 = cluster.a1
     cluster.paste(a1, "Shared state")
