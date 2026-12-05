@@ -1,3 +1,4 @@
+#if PLUGIN_SDK_1_2
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -249,3 +250,4 @@ internal sealed class SharedHangarStore : IHangarStore
         return (entries, cooldowns);
     }
 }
+#endif
