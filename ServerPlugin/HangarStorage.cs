@@ -39,7 +39,11 @@ public sealed class HangarStorage
     private const int Attempts = 5;
 
     // Players with a command in progress, game thread only: a second one waits for the first to end
-    private readonly HashSet<ulong> busy = new HashSet<ulong>();
+    private readonly Dictionary<ulong, DateTime> busy = new Dictionary<ulong, DateTime>();
+
+    // A command that never ended (an exception in a callback, a handover that never settled) frees
+    // its player after this, so no exit path can lock a player out
+    private static readonly TimeSpan BusyLimit = TimeSpan.FromMinutes(2);
 
     public HangarStorage(Plugin plugin)
     {
@@ -197,19 +201,40 @@ public sealed class HangarStorage
             inPlace
         );
 
-    private static void Deliver<T>(Task<T> task, Action<T, Exception> then)
+    private void Deliver<T>(Task<T> task, Action<T, Exception> then)
     {
-        if (task.Status == TaskStatus.RanToCompletion)
-            then(task.Result, null);
-        else
-            then(default, task.Exception?.GetBaseException() ?? new TaskCanceledException());
+        try
+        {
+            if (task.Status == TaskStatus.RanToCompletion)
+                then(task.Result, null);
+            else
+                then(default, task.Exception?.GetBaseException() ?? new TaskCanceledException());
+        }
+        catch (Exception exception)
+        {
+            plugin.Log.Error(exception, "Hangar: a storage callback failed");
+        }
     }
 
     // Starts a player's command, or says why not. End(steamId) ends it.
     private bool Begin(ulong steamId, out string error)
     {
-        error = busy.Add(steamId) ? null : "Hangar is still busy with your last command.";
-        return error == null;
+        var now = DateTime.UtcNow;
+        if (busy.TryGetValue(steamId, out var since))
+        {
+            if (now - since < BusyLimit)
+            {
+                error =
+                    "Hangar is still busy with your last command, try again when it has answered.";
+                return false;
+            }
+            plugin.Log.Warning(
+                $"Hangar: the command of {steamId} from {since:O} never ended, freeing it"
+            );
+        }
+        busy[steamId] = now;
+        error = null;
+        return true;
     }
 
     private void End(ulong steamId) => busy.Remove(steamId);
@@ -284,6 +309,9 @@ public sealed class HangarStorage
 
         // The save's claim on its own entry, given back once the grids have left the world
         public string Token = Guid.NewGuid().ToString("N");
+
+        // A player's own save: its cooldown starts when the whole save has succeeded (Confirm)
+        public bool PlayerRules;
     }
 
     /// <summary>
@@ -428,7 +456,10 @@ public sealed class HangarStorage
             return null;
         }
 
-        return TakeSnapshot(steamId, ownerName, grids, zone, out error);
+        var snapshot = TakeSnapshot(steamId, ownerName, grids, zone, out error);
+        if (snapshot != null)
+            snapshot.PlayerRules = true;
+        return snapshot;
     }
 
     // Whether the player's slots are all taken; claimed entries still take one
@@ -552,8 +583,6 @@ public sealed class HangarStorage
                     Utc = DateTimeOffset.UtcNow.ToString("O"),
                 }
             );
-            if (playerRules)
-                state.LastSaveUtc = entry.SavedUtc;
             if (await store.ReplacePlayer(steamId, state))
                 return new Stored();
         }
@@ -714,6 +743,10 @@ public sealed class HangarStorage
             Prune(state);
             if (state.Claims.RemoveAll(claim => claim.Token == snapshot.Token) == 0)
                 return true;
+            // The save succeeded: stored, and the grids out of the world (or kept by the config).
+            // Only now does the player's cooldown start; no failure before this point starts it.
+            if (snapshot.PlayerRules)
+                state.LastSaveUtc = DateTimeOffset.UtcNow.ToString("O");
             if (await store.ReplacePlayer(snapshot.SteamId, state))
                 return true;
         }
