@@ -308,9 +308,10 @@ def test_failed_saves_do_not_start_the_cooldown(cluster):
     cluster.configure(SaveCooldownMinutes=60)
     cluster.paste(a1, "Retry")
 
-    # Storage unavailable: the record stays locked past the lock wait
-    with Held(8.0):
-        failed = a1.hangar("save Retry")
+    # Storage unavailable: the record stays locked past the store's retries
+    with Held(20.0):
+        before = send(a1, "!hangar save Retry")
+        failed = reply(a1, before, 40)
     assert failed in STORAGE_FAILED, failed
     assert cluster.grid(a1, "Retry") == 1
     assert not cooldown_started(cluster)
@@ -360,13 +361,13 @@ def test_command_during_a_running_one_is_refused(cluster):
     cluster.paste(a1, "Second")
 
     # The first fails: the refused second sets nothing, and a retry is accepted
-    with Held(8.0):
+    with Held(20.0):
         before = send(a1, "!hangar save First")
         time.sleep(1)
         busy = a1.hangar("save Second")
         assert "still busy" in busy, busy
         assert "still busy" in a1.hangar("load"), "a load is refused too"
-    assert reply(a1, before) in STORAGE_FAILED
+    assert reply(a1, before, 40) in STORAGE_FAILED
     assert not cooldown_started(cluster)
     assert sorted(n for n in ("First", "Second") if cluster.grid(a1, n)) == [
         "First",
