@@ -1,0 +1,150 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using PluginSdk.Clustering;
+using Sandbox.Game.Entities;
+
+namespace ServerPlugin;
+
+/// <summary>
+/// The grids whose store runs on a worker, game thread only. The grids stay in the world until their
+/// entry is written, as a store can fail; this keeps that window safe. A grid is stored by one save at
+/// a time. When the store ends, the grids leave the world only if they are still here and unchanged
+/// (no new pilot, the same blocks): otherwise the entry goes again and the ship stays where it is. A
+/// grid that a cluster handover is moving waits for the move's end: kept here, it leaves the world;
+/// moved, its entry goes. A node stop in the window keeps the ship in the world, and at worst also
+/// in the Hangar.
+/// </summary>
+internal static class StoresInFlight
+{
+    // What the grids were at the snapshot
+    private sealed class Flight
+    {
+        public List<MyCubeGrid> Grids;
+        public int Blocks;
+        public int Pilots;
+        public Action<bool> Ended;
+        public bool Leaving;
+    }
+
+    private static readonly Dictionary<long, Flight> flights = new Dictionary<long, Flight>();
+    private static IDisposable handover;
+    private static bool noHandover;
+    private static long nextRegistrationTick;
+
+    /// <summary>Takes the grids for a store, or says why not</summary>
+    public static bool Take(IReadOnlyList<MyCubeGrid> grids, out string error)
+    {
+        if (grids.Any(grid => flights.ContainsKey(grid.EntityId)))
+        {
+            error = "That grid is already being stored.";
+            return false;
+        }
+        var flight = new Flight
+        {
+            Grids = grids.ToList(),
+            Blocks = grids.Sum(grid => grid.BlocksCount),
+            Pilots = Pilots(grids),
+        };
+        foreach (var grid in grids)
+            flights[grid.EntityId] = flight;
+        error = null;
+        return true;
+    }
+
+    /// <summary>Gives the grids back after a store that wrote nothing</summary>
+    public static void Release(IReadOnlyList<MyCubeGrid> grids)
+    {
+        foreach (var grid in grids)
+            flights.Remove(grid.EntityId);
+    }
+
+    /// <summary>
+    /// After a store that wrote the entry: closes the grids and calls ended(true), or, when they left or
+    /// changed meanwhile, leaves them and calls ended(false), now or once a handover ends.
+    /// </summary>
+    public static void Land(IReadOnlyList<MyCubeGrid> grids, Action<bool> ended)
+    {
+        var flight =
+            grids.Count > 0 && flights.TryGetValue(grids[0].EntityId, out var found) ? found : null;
+        if (flight == null)
+        {
+            ended(false);
+            return;
+        }
+        flight.Ended = ended;
+        if (!flight.Leaving)
+            End(flight, moved: false);
+    }
+
+    private static void End(Flight flight, bool moved)
+    {
+        Release(flight.Grids);
+        var here =
+            !moved
+            && flight.Grids.All(grid => !grid.MarkedForClose && !grid.Closed)
+            && flight.Grids.Sum(grid => grid.BlocksCount) == flight.Blocks
+            && Pilots(flight.Grids) <= flight.Pilots;
+        if (here)
+            foreach (var grid in flight.Grids)
+                grid.Close();
+        flight.Ended(here);
+    }
+
+    private static int Pilots(IEnumerable<MyCubeGrid> grids) =>
+        grids.Sum(grid => grid.GetFatBlocks<MyCockpit>().Count(seat => seat.Pilot != null));
+
+    // Game thread: registers the handover hook once the cluster's plugin services exist
+    public static void Update(long tick, string pluginId)
+    {
+        if (
+            handover != null
+            || noHandover
+            || !PluginCluster.IsClusterProcess
+            || tick < nextRegistrationTick
+        )
+            return;
+
+        nextRegistrationTick = tick + 60;
+        if (PluginCluster.Current == null)
+            return;
+        handover = PluginCluster.ForPlugin(pluginId).RegisterGridHandover(new Handover());
+        noHandover = handover == null;
+    }
+
+    public static void Dispose()
+    {
+        handover?.Dispose();
+        handover = null;
+        noHandover = false;
+        flights.Clear();
+    }
+
+    private sealed class Handover : IPluginGridHandover
+    {
+        public byte[] Leaving(long gridId)
+        {
+            if (flights.TryGetValue(gridId, out var flight))
+                flight.Leaving = true;
+            return null;
+        }
+
+        public void Left(long gridId) => Settle(gridId, moved: true);
+
+        public void Stayed(long gridId) => Settle(gridId, moved: false);
+
+        public void Arrived(long gridId, byte[] state) { }
+
+        private static void Settle(long gridId, bool moved)
+        {
+            if (!flights.TryGetValue(gridId, out var flight) || !flight.Leaving)
+                return;
+            flight.Leaving = false;
+            if (flight.Ended != null)
+                End(flight, moved);
+            else if (moved)
+                // The store is still running: it lands on grids that are gone
+                Release(flight.Grids);
+        }
+    }
+}

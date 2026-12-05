@@ -11,9 +11,12 @@ replace the standalone server and run last.
 
 from __future__ import annotations
 
+import fcntl
 import itertools
 import os
 import shutil
+import threading
+import time
 
 import pytest
 
@@ -94,6 +97,344 @@ def test_entry_saved_on_one_node_loads_on_the_other(cluster):
     assert cluster.grid(a2, "Traveller") == 1
     assert a1.hangar("list") == "Your hangar is empty."
     assert list((NODES[0].storage / "GridBlobs").rglob("*.sbc")) == []
+
+
+def test_storage_wait_leaves_the_game_thread_free(cluster):
+    """A save that waits on the shared storage doesn't hold up the game thread
+    (SE-2279). Another process holds the player's lock file for a while, as a
+    node on the far end of a slow network mount would: the node keeps answering
+    other commands meanwhile, and the save goes through once the lock is free."""
+    a1 = cluster.a1
+    cluster.paste(a1, "Held")
+    lock_path = NODES[0].storage / "Players" / f"{CLIENT_A.steam_id}.xml.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    held_s = 3.0
+    with open(lock_path, "a+b") as lock:
+        fcntl.lockf(lock, fcntl.LOCK_EX, 1, 0)
+        released = threading.Timer(held_s, fcntl.lockf, (lock, fcntl.LOCK_UN, 1, 0))
+        released.start()
+        try:
+            before = a1.mark()
+            a1.api.send_chat("!hangar save Held")
+            start = time.monotonic()
+            assert cluster.grid(a1, "Held") == 1
+            answered_s = time.monotonic() - start
+            reply = wait_until(
+                lambda: [
+                    t for s, t in a1.chat_since(before) if s in ("hangar", "Hangar")
+                ],
+                20,
+                "the save reply",
+            )
+        finally:
+            released.join()
+    print(
+        f"game thread answered in {answered_s:.2f} s while the lock was held {held_s} s"
+    )
+    # A probe reply takes QUIET_S plus a round trip; a stalled game thread takes the held time
+    assert answered_s < held_s - 0.5, answered_s
+    saved_id(reply[0])
+    assert cluster.grid(a1, "Held") == 0
+    assert a1.entries() == ["Held"]
+
+
+class Held:
+    """Another process holds the player's lock file for held_s, as a node on the
+    far end of a slow network mount would"""
+
+    def __init__(self, held_s: float):
+        path = NODES[0].storage / "Players" / f"{CLIENT_A.steam_id}.xml.lock"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.file = open(path, "a+b")
+        fcntl.lockf(self.file, fcntl.LOCK_EX, 1, 0)
+        self.timer = threading.Timer(
+            held_s, fcntl.lockf, (self.file, fcntl.LOCK_UN, 1, 0)
+        )
+
+    def __enter__(self):
+        self.timer.start()
+        return self
+
+    def __exit__(self, *_):
+        self.timer.join()
+        self.file.close()
+
+
+def store_async(player: Player, name: str) -> str:
+    """HangarHooks.StoreAsync, as Octahedron's shipyard calls it (SE-2286)"""
+    reply = player.probe("storeasync", f'"{name}"', CLIENT_A.steam_id, *SITE)
+    return reply.removeprefix("Probe storeasync: ")
+
+
+def store_result(player: Player) -> str:
+    return wait_until(
+        lambda: (r := player.probe("storelast").removeprefix("Probe storelast: "))
+        != "running"
+        and r,
+        30,
+        "the store's result",
+    )
+
+
+def test_store_hook_leaves_the_game_thread_free(cluster):
+    """The store hook answers at once and stores on a worker: the ship stays in
+    the world, and can't be stored a second time, until the entry is written;
+    then it leaves the world (SE-2286)"""
+    a1 = cluster.a1
+    cluster.paste(a1, "Yard")
+    held_s = 3.0
+    with Held(held_s):
+        start = time.monotonic()
+        assert store_async(a1, "Yard") == "running"
+        answered_s = time.monotonic() - start
+        assert cluster.grid(a1, "Yard") == 1
+        again = a1.probe("storeasync", '"Yard"', CLIENT_A.steam_id, *SITE)
+        assert "already being stored" in again, again
+    print(
+        f"store hook answered in {answered_s:.2f} s while the lock was held {held_s} s"
+    )
+    assert answered_s < held_s - 0.5, answered_s
+    assert store_result(a1) == "stored=True|full=False|error=", a1.probe("storelast")
+    assert cluster.grid(a1, "Yard") == 0
+    assert a1.entries() == ["Yard"]
+    # The save's own claim on the entry was given back once the grid had left
+    assert "<HangarClaim>" not in cluster.state.read_text(encoding="utf-8")
+
+
+def test_failed_store_keeps_the_ship(cluster):
+    """A store that can't get the record (the lock wait runs out) leaves the
+    ship in the world and the Hangar as it was"""
+    a1 = cluster.a1
+    cluster.paste(a1, "Stuck")
+    with Held(8.0):
+        assert store_async(a1, "Stuck") == "running"
+        result = store_result(a1)
+    assert result.startswith("stored=False|full=False|error="), result
+    assert cluster.grid(a1, "Stuck") == 1
+    assert a1.entries() == []
+
+
+def test_ship_changed_during_store_stays(cluster):
+    """A ship that changes while its store runs stays in the world, and its
+    entry goes again, so the player keeps one copy, the one they changed"""
+    a1 = cluster.a1
+    cluster.paste(a1, "Busy")
+    with Held(3.0):
+        assert store_async(a1, "Busy") == "running"
+        assert a1.probe("grind", '"Busy"') == "Probe grind: done"
+    result = store_result(a1)
+    assert result.startswith("stored=False") and "changed" in result, result
+    assert cluster.grid(a1, "Busy") == 1
+    wait_until(lambda: a1.entries() == [], 15, "the entry taken back")
+    assert list((NODES[0].storage / "GridBlobs").rglob("*.sbc")) == []
+
+
+@pytest.mark.parametrize("outcome", ["stayed", "left"])
+def test_store_waits_for_a_handover(cluster, outcome):
+    """A grid a cluster handover is moving while its store runs (SE-2286):
+    the store waits for the move's end. Kept here (stayed), the grid leaves the
+    world into the Hangar. Moved (left), its entry goes again, so the grid lives
+    on in one place only. Here the hook is called directly; a real move would
+    also take the grid off this node."""
+    a1 = cluster.a1
+    cluster.paste(a1, "Mover")
+    with Held(2.0):
+        assert store_async(a1, "Mover") == "running"
+        assert a1.probe("handover", "leaving", '"Mover"') == "Probe handover: leaving"
+    # The store has written its entry by now, but the handover holds the outcome
+    time.sleep(3)
+    assert a1.probe("storelast") == "Probe storelast: running"
+    assert cluster.grid(a1, "Mover") == 1
+    assert a1.entries() == []
+    assert a1.probe("handover", outcome, '"Mover"') == f"Probe handover: {outcome}"
+    result = store_result(a1)
+    if outcome == "stayed":
+        assert result == "stored=True|full=False|error=", result
+        assert cluster.grid(a1, "Mover") == 0
+        assert a1.entries() == ["Mover"]
+    else:
+        assert result.startswith("stored=False") and "moved" in result, result
+        assert cluster.grid(a1, "Mover") == 1
+        wait_until(lambda: a1.entries() == [], 15, "the entry taken back")
+        assert list((NODES[0].storage / "GridBlobs").rglob("*.sbc")) == []
+
+
+# What a player hears when the record stays locked: the lock wait runs out, or
+# the store gives up with an error
+STORAGE_FAILED = (
+    "Hangar is busy, try again in a moment.",
+    "Hangar storage failed, try again in a moment.",
+)
+
+
+def cooldown_started(cluster) -> bool:
+    """Whether the player's record holds a last save, the start of the cooldown"""
+    path = cluster.state
+    return path.exists() and "<LastSaveUtc>" in path.read_text(encoding="utf-8")
+
+
+def send(player: Player, text: str) -> set:
+    """Sends a chat command without waiting for its reply; reply() collects it"""
+    before = player.mark()
+    player.api.send_chat(text)
+    return before
+
+
+def reply(player: Player, before: set, timeout: float = 30) -> str:
+    """The first Hangar reply since before that isn't the refusal of a second command"""
+    return wait_until(
+        lambda: next(
+            (
+                t
+                for s, t in player.chat_since(before)
+                if s in ("hangar", "Hangar") and "still busy" not in t
+            ),
+            None,
+        ),
+        timeout,
+        "the save's reply",
+    )
+
+
+def test_failed_saves_do_not_start_the_cooldown(cluster):
+    """Only a save that stored the ship and took it out of the world starts the
+    cooldown: storage unavailable, a missing grid, a ship changed or moved off
+    the node during the save all leave it untouched, and the player can try
+    again at once"""
+    a1 = cluster.a1
+    cluster.configure(SaveCooldownMinutes=60)
+    cluster.paste(a1, "Retry")
+
+    # Storage unavailable: the record stays locked past the lock wait
+    with Held(8.0):
+        failed = a1.hangar("save Retry")
+    assert failed in STORAGE_FAILED, failed
+    assert cluster.grid(a1, "Retry") == 1
+    assert not cooldown_started(cluster)
+
+    # Grid not found
+    assert "not found" in a1.hangar("save Nowhere").lower()
+    assert not cooldown_started(cluster)
+
+    # Changed while the store ran: the ship stays, its entry goes again
+    with Held(3.0):
+        before = send(a1, "!hangar save Retry")
+        time.sleep(0.5)
+        assert a1.probe("grind", '"Retry"') == "Probe grind: done"
+    changed = reply(a1, before)
+    assert not changed.startswith("Saved"), changed
+    wait_until(lambda: a1.entries() == [], 15, "the entry taken back")
+    assert not cooldown_started(cluster)
+
+    # Moved off the node by a handover during the store
+    with Held(2.0):
+        before = send(a1, "!hangar save Retry")
+        time.sleep(0.5)
+        assert a1.probe("handover", "leaving", '"Retry"') == "Probe handover: leaving"
+    time.sleep(3)
+    assert a1.probe("handover", "left", '"Retry"') == "Probe handover: left"
+    moved = reply(a1, before)
+    assert not moved.startswith("Saved"), moved
+    wait_until(lambda: a1.entries() == [], 15, "the entry taken back")
+    assert not cooldown_started(cluster)
+
+    # The retry right after the failures is accepted, and its success starts
+    # the cooldown
+    assert saved_id(a1.hangar("save Retry"))
+    assert cluster.grid(a1, "Retry") == 0
+    assert cooldown_started(cluster)
+    # A name the next test does not paste: this grid stays in the world
+    cluster.paste(a1, "Later")
+    assert a1.hangar("save Later") == "Save cooldown active for 60 more minutes."
+
+
+def test_command_during_a_running_one_is_refused(cluster):
+    """A second command while the first still runs is refused, whatever the
+    first's outcome, and doesn't slip past the cooldown; the first's end frees
+    the player again"""
+    a1 = cluster.a1
+    cluster.configure(SaveCooldownMinutes=60)
+    cluster.paste(a1, "First")
+    cluster.paste(a1, "Second")
+
+    # The first fails: the refused second sets nothing, and a retry is accepted
+    with Held(8.0):
+        before = send(a1, "!hangar save First")
+        time.sleep(1)
+        busy = a1.hangar("save Second")
+        assert "still busy" in busy, busy
+        assert "still busy" in a1.hangar("load"), "a load is refused too"
+    assert reply(a1, before) in STORAGE_FAILED
+    assert not cooldown_started(cluster)
+    assert sorted(n for n in ("First", "Second") if cluster.grid(a1, n)) == [
+        "First",
+        "Second",
+    ]
+
+    # The first succeeds: the second, sent while it ran, is still refused,
+    # and once the first has ended the cooldown it started holds
+    with Held(3.0):
+        before = send(a1, "!hangar save First")
+        time.sleep(1)
+        assert "still busy" in a1.hangar("save Second")
+    assert saved_id(reply(a1, before))
+    assert cooldown_started(cluster)
+    assert cluster.grid(a1, "Second") == 1
+    assert a1.hangar("save Second") == "Save cooldown active for 60 more minutes."
+
+
+def claim(state, entry_id: str, minutes_ago: float) -> None:
+    """Makes a load's claim on an entry the record's only claim, as a node
+    that is spawning it would write it"""
+    from datetime import datetime, timedelta, timezone
+    import xml.etree.ElementTree as ET
+
+    tree = ET.parse(state)
+    root = tree.getroot()
+    for old in root.findall("Claims"):
+        root.remove(old)
+    claims = ET.SubElement(root, "Claims")
+    item = ET.SubElement(claims, "HangarClaim")
+    ET.SubElement(item, "EntryId").text = entry_id
+    ET.SubElement(item, "Token").text = "test"
+    at = datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)
+    ET.SubElement(item, "Utc").text = at.isoformat()
+    tree.write(state)
+
+
+def test_claimed_entry_loads_nowhere_else(cluster):
+    """An entry another node's load has claimed is out of the list and can't
+    be loaded or removed here, so a grid can't come back twice (SE-2279). A
+    claim older than 24 hours is from a load that died and no longer counts;
+    an admin gives one back sooner with !hangar release."""
+    a1, a2 = cluster.a1, cluster.a2
+    cluster.paste(a1, "Claimed")
+    saved_id(a1.hangar("save Claimed"))
+    entry_id = a1.entry_id()
+
+    claim(cluster.state, entry_id, minutes_ago=1)
+    assert a2.hangar("list") == "Your hangar is empty."
+    assert a2.hangar("load Claimed") == "Your hangar is empty."
+    assert a2.hangar("remove Claimed") == "Your hangar is empty."
+    assert cluster.grid(a2, "Claimed") == 0
+
+    claim(cluster.state, entry_id, minutes_ago=23 * 60)
+    assert a2.hangar("list") == "Your hangar is empty."
+    assert (
+        a2.hangar(f"release {CLIENT_A.steam_id} {entry_id[:8]}")
+        == f"Released 1 claim(s) on {entry_id} of {CLIENT_A.steam_id}."
+    )
+    assert a2.entries() == ["Claimed"]
+    assert (
+        a2.hangar(f"release {CLIENT_A.steam_id} {entry_id}")
+        == f"Entry {entry_id} of {CLIENT_A.steam_id} has no claim."
+    )
+
+    claim(cluster.state, entry_id, minutes_ago=24 * 60 + 1)
+    assert a2.entries() == ["Claimed"]
+    assert a2.hangar("load Claimed") == "Loaded Claimed from hangar."
+    assert cluster.grid(a2, "Claimed") == 1
+    assert a1.hangar("list") == "Your hangar is empty."
 
 
 def test_state_is_in_the_shared_storage(cluster):
@@ -177,6 +518,7 @@ def test_legacy_entries_keep_hangar_off_a_node(cluster):
     session.join_all([(CLIENT_A2, node)])
 
     assert Player(CLIENT_A2, world.PLAYER_A).hangar("list") == "Hangar is not loaded."
-    assert "must be migrated" in node.loader_log()
+    # Logged as critical; the exception doesn't escape the plugin's Init
+    assert "must be migrated" in node.game_log()
     # The other node is unaffected
     assert cluster.a1.hangar("list") == "Your hangar is empty."

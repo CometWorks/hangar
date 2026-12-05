@@ -168,7 +168,7 @@ def test_unknown_subcommand(game):
     assert game.b.hangar("nosuch") == "Unknown command. Try !hangar help"
 
 
-@pytest.mark.parametrize("command", ["status", "enable", "disable"])
+@pytest.mark.parametrize("command", ["status", "enable", "disable", "release 1 x"])
 def test_admin_commands_need_an_admin(game, command):
     assert game.b.hangar(command) == NO_PERMISSION
     assert game.a.hangar("status").splitlines()[0] == "enabled: True"
@@ -192,6 +192,7 @@ def test_status(game):
         "block_vanilla_hangar_commands": "True",
         "blocked_hangar_roots": "hangar, h, factionhangar, fh, alliancehangar, ah, "
         "hangaradmin, ha, hangarmarket, hm, market",
+        "pending_store_retries": "0",
     }
 
 

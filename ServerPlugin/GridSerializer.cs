@@ -13,7 +13,11 @@ namespace ServerPlugin;
 
 public static class GridSerializer
 {
-    public static bool Save(string path, string blueprintName, IEnumerable<MyCubeGrid> grids)
+    // The grids as a blueprint, on the game thread; Write puts it into a file on any thread
+    public static MyObjectBuilder_Definitions Snapshot(
+        string blueprintName,
+        IEnumerable<MyCubeGrid> grids
+    )
     {
         var definition =
             MyObjectBuilderSerializerKeen.CreateNewObject<MyObjectBuilder_ShipBlueprintDefinition>();
@@ -27,21 +31,27 @@ public static class GridSerializer
         var definitions =
             MyObjectBuilderSerializerKeen.CreateNewObject<MyObjectBuilder_Definitions>();
         definitions.ShipBlueprints = new[] { definition };
-
-        Directory.CreateDirectory(Path.GetDirectoryName(path) ?? ".");
-        return MyObjectBuilderSerializerKeen.SerializeXML(path, false, definitions);
+        return definitions;
     }
 
-    public static bool Load(string path, out List<MyObjectBuilder_CubeGrid> grids)
+    // The blueprint as the bytes of an .sbc file, or null when it doesn't serialize; any thread
+    public static byte[] Write(MyObjectBuilder_Definitions definitions)
+    {
+        using var stream = new MemoryStream();
+        return MyObjectBuilderSerializerKeen.SerializeXML(stream, definitions)
+            ? stream.ToArray()
+            : null;
+    }
+
+    // The grids of an .sbc file's bytes; any thread
+    public static bool Load(byte[] blob, out List<MyObjectBuilder_CubeGrid> grids)
     {
         grids = new List<MyObjectBuilder_CubeGrid>();
-        if (!File.Exists(path))
-            return false;
-
         if (
             !MyObjectBuilderSerializerKeen.DeserializeXML(
-                path,
-                out MyObjectBuilder_Definitions definitions
+                blob,
+                out MyObjectBuilder_Definitions definitions,
+                out _
             )
         )
             return false;

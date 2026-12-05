@@ -67,7 +67,7 @@ public sealed class ProbeCommands : CommandModule
 
     private static object Storage => Get(Plugin, "Storage");
 
-    private static bool Clustered => Get(Storage, "clusterIndex") != null;
+    private static bool Clustered => Get(Storage, "store").GetType().Name == "FileHangarStore";
 
     private static string StorageRoot => (string)Get(Storage, "StorageRoot");
 
@@ -480,6 +480,68 @@ public sealed class ProbeCommands : CommandModule
                 .GetMethod("Store")
                 .Invoke(null, new object[] { steamId, "Stored", grids, new Vector3D(x, y, z) });
         return $"Probe store: stored={stored}|full={full}|error={error}";
+    }
+
+    private static string lastStore = "none";
+
+    // As Octahedron's shipyard does: the store runs on, the result comes later (SE-2286)
+    [Command(
+        "storeasync",
+        "Calls HangarHooks.StoreAsync on a grid, for a player, with this point for the zone; storeasync last gives the result."
+    )]
+    [Permission(MyPromoteLevel.Admin)]
+    public string StoreAsync(string name, ulong steamId, double x, double y, double z)
+    {
+        var grid = Named(name).First();
+        var grids = MyCubeGridGroups
+            .Static.Mechanical.GetGroup(grid)
+            .Nodes.Select(n => n.NodeData)
+            .ToList();
+        lastStore = "running";
+        Action<bool, bool, string> done = (stored, full, error) =>
+            lastStore = $"stored={stored}|full={full}|error={error}";
+        Plugin
+            .GetType()
+            .Assembly.GetType("ServerPlugin.HangarHooks")
+            .GetMethod("StoreAsync")
+            .Invoke(null, new object[] { steamId, "Stored", grids, new Vector3D(x, y, z), done });
+        return "Probe storeasync: " + lastStore;
+    }
+
+    [Command("storelast", "The result of the last storeasync, or running.")]
+    [Permission(MyPromoteLevel.Admin)]
+    public string StoreLast() => "Probe storelast: " + lastStore;
+
+    // SE-2286: what a cluster handover tells Hangar about a grid, called directly: these nodes have
+    // no Gateway, so no real handover reaches them
+    [Command(
+        "handover",
+        "Calls Hangar's grid handover hook for the biggest grid of this name: leaving, left or stayed."
+    )]
+    [Permission(MyPromoteLevel.Admin)]
+    public string Handover(string step, string name)
+    {
+        var grid = Named(name).First();
+        var type = Plugin.GetType().Assembly.GetType("ServerPlugin.StoresInFlight+Handover", true);
+        var hook = Activator.CreateInstance(type, true);
+        var method = step switch
+        {
+            "leaving" => "Leaving",
+            "left" => "Left",
+            "stayed" => "Stayed",
+            _ => throw new ArgumentException("leaving, left or stayed"),
+        };
+        type.GetMethod(method).Invoke(hook, new object[] { grid.EntityId });
+        return "Probe handover: " + step;
+    }
+
+    [Command("grind", "Removes one block of the biggest grid of this name.")]
+    [Permission(MyPromoteLevel.Admin)]
+    public string Grind(string name)
+    {
+        var grid = Named(name).First();
+        grid.RazeBlock(grid.GetBlocks().Last().Position);
+        return "Probe grind: done";
     }
 
     [Command("patched", "The game methods Hangar's Harmony patches are on.")]

@@ -38,4 +38,22 @@ public static class HangarHooks
         );
         return (stored, full, error);
     }
+
+    // Store without blocking the game thread on Hangar's storage, which in a cluster can be a
+    // network mount: done gets stored, full and the error on the game thread, once the grids are
+    // stored and out of the world or nothing changed. The grids stay in the world until then.
+    public static void StoreAsync(
+        ulong steamId,
+        string ownerName,
+        IReadOnlyList<MyCubeGrid> grids,
+        Vector3D zoneAt,
+        Action<bool, bool, string> done
+    )
+    {
+        var storage = Plugin.Instance?.Storage;
+        if (storage == null)
+            done(false, false, "Hangar is not loaded.");
+        else
+            storage.StoreFor(steamId, ownerName, grids, zoneAt, done);
+    }
 }

@@ -86,8 +86,18 @@ public class Plugin : IPlugin, ICommonPlugin
             Log.Warning(exception, "Failed to register Hangar chat commands.");
         }
 
-        Storage = new HangarStorage(this);
-        Storage.EnsureStorage();
+        try
+        {
+            Storage = new HangarStorage(this);
+        }
+        catch (Exception exception)
+        {
+            // Commands answer that Hangar is not loaded
+            Storage = null;
+            Log.Critical(exception, "Hangar storage is not available, Hangar is off");
+            _failed = true;
+            return;
+        }
         _config.PropertyChanged += ConfigChanged;
 
         _initialized = true;
@@ -102,6 +112,7 @@ public class Plugin : IPlugin, ICommonPlugin
             {
                 Log.Debug("Disposing");
                 GridSpheres.Dispose();
+                StoresInFlight.Dispose();
                 if (_config != null)
                 {
                     _config.PropertyChanged -= ConfigChanged;
@@ -173,6 +184,8 @@ public class Plugin : IPlugin, ICommonPlugin
 
         PatchHelpers.PatchUpdates();
         GridSpheres.Update(Tick, HangarStorage.PluginId);
+        StoresInFlight.Update(Tick, HangarStorage.PluginId);
+        Storage?.PumpRetries();
     }
 
     private void ConfigChanged(object sender, PropertyChangedEventArgs e)
