@@ -259,6 +259,14 @@ def test_store_waits_for_a_handover(cluster, outcome):
         assert list((NODES[0].storage / "GridBlobs").rglob("*.sbc")) == []
 
 
+# What a player hears when the record stays locked: the lock wait runs out, or
+# the store gives up with an error
+STORAGE_FAILED = (
+    "Hangar is busy, try again in a moment.",
+    "Hangar storage failed, try again in a moment.",
+)
+
+
 def cooldown_started(cluster) -> bool:
     """Whether the player's record holds a last save, the start of the cooldown"""
     path = cluster.state
@@ -299,7 +307,7 @@ def test_failed_saves_do_not_start_the_cooldown(cluster):
     # Storage unavailable: the record stays locked past the lock wait
     with Held(8.0):
         failed = a1.hangar("save Retry")
-    assert failed == "Hangar is busy, try again in a moment.", failed
+    assert failed in STORAGE_FAILED, failed
     assert cluster.grid(a1, "Retry") == 1
     assert not cooldown_started(cluster)
 
@@ -354,7 +362,7 @@ def test_command_during_a_running_one_is_refused(cluster):
         busy = a1.hangar("save Second")
         assert "still busy" in busy, busy
         assert "still busy" in a1.hangar("load"), "a load is refused too"
-    assert reply(a1, before) == "Hangar is busy, try again in a moment."
+    assert reply(a1, before) in STORAGE_FAILED
     assert not cooldown_started(cluster)
     assert sorted(n for n in ("First", "Second") if cluster.grid(a1, n)) == [
         "First",
