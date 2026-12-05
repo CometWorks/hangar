@@ -34,22 +34,24 @@ public static class GridSerializer
         return definitions;
     }
 
-    public static bool Write(string path, MyObjectBuilder_Definitions definitions)
+    // The blueprint as the bytes of an .sbc file, or null when it doesn't serialize; any thread
+    public static byte[] Write(MyObjectBuilder_Definitions definitions)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(path) ?? ".");
-        return MyObjectBuilderSerializerKeen.SerializeXML(path, false, definitions);
+        using var stream = new MemoryStream();
+        return MyObjectBuilderSerializerKeen.SerializeXML(stream, definitions)
+            ? stream.ToArray()
+            : null;
     }
 
-    public static bool Load(string path, out List<MyObjectBuilder_CubeGrid> grids)
+    // The grids of an .sbc file's bytes; any thread
+    public static bool Load(byte[] blob, out List<MyObjectBuilder_CubeGrid> grids)
     {
         grids = new List<MyObjectBuilder_CubeGrid>();
-        if (!File.Exists(path))
-            return false;
-
         if (
             !MyObjectBuilderSerializerKeen.DeserializeXML(
-                path,
-                out MyObjectBuilder_Definitions definitions
+                blob,
+                out MyObjectBuilder_Definitions definitions,
+                out _
             )
         )
             return false;

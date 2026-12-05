@@ -23,7 +23,7 @@ namespace ServerPlugin;
 
 public sealed class HangarStorage
 {
-    private const string BlobDirectoryName = "GridBlobs";
+    internal const string BlobDirectoryName = "GridBlobs";
     public const string PluginId = "17C928CE-4645-4E1B-9365-C3C46BFE061D";
 
     /// <summary>How far in meters a load moves a grid to a free spot, at most</summary>
@@ -33,7 +33,10 @@ public sealed class HangarStorage
     public const int ShownIdLength = 8;
 
     private readonly Plugin plugin;
-    private readonly ClusterHangarIndex clusterIndex;
+    private readonly IHangarStore store;
+
+    // How often a store write is tried again when another process replaced the record meanwhile
+    private const int Attempts = 5;
 
     // Players with a command in progress, game thread only: a second one waits for the first to end
     private readonly HashSet<ulong> busy = new HashSet<ulong>();
@@ -47,61 +50,57 @@ public sealed class HangarStorage
                 throw new InvalidDataException(
                     "Legacy Hangar entries and cooldowns must be migrated with their grid blobs before clustered use."
                 );
-            clusterIndex = new ClusterHangarIndex(PluginStorage.GetSharedDirectory(PluginId));
+            store = new FileHangarStore(PluginStorage.GetSharedDirectory(PluginId));
+        }
+        else
+        {
+            store = new ConfigHangarStore(plugin);
+            Directory.CreateDirectory(Path.Combine(store.Location, BlobDirectoryName));
         }
     }
 
     private PluginConfig Config => plugin.PluginConfig;
 
-    public string StorageRoot =>
-        clusterIndex?.Root
-        ?? (
-            string.IsNullOrWhiteSpace(Config.StorageRoot)
-                ? Plugin.DefaultStorageRoot
-                : Config.StorageRoot
-        );
-
-    public void EnsureStorage()
-    {
-        Directory.CreateDirectory(StorageRoot);
-        Directory.CreateDirectory(Path.Combine(StorageRoot, BlobDirectoryName));
-    }
+    public string StorageRoot => store.Location;
 
     /// <summary>
-    /// Runs work that touches the store, then hands its result, or what it threw, to then on the game
-    /// thread. In a cluster the store is the shared directory, which can be a network mount: a file
-    /// call there takes round trips, and on a link loss it blocks until the mount times out, so the
-    /// work runs on a worker. On a plain server the store is the plugin config, which only the game
-    /// thread touches, so the work runs in place.
+    /// Runs work that uses the store, then hands its result, or what it threw, to then on the game
+    /// thread. A cluster's store is the shared directory, which can be a network mount: a file call
+    /// there takes round trips, and on a link loss it blocks until the mount times out, so the work
+    /// runs on a worker. A plain server's store is the plugin config, which only the game thread
+    /// touches, so the work runs in place and answers at once.
     /// </summary>
-    private void Io<T>(Func<T> work, Action<T, Exception> then)
+    private void Run<T>(Func<Task<T>> work, Action<T, Exception> then)
     {
-        if (clusterIndex is null)
+        Task<T> task;
+        if (store.Local)
         {
-            T result;
             try
             {
-                result = work();
+                task = work();
             }
             catch (Exception exception)
             {
-                then(default, exception);
-                return;
+                task = Task.FromException<T>(exception);
             }
-            then(result, null);
-            return;
         }
+        else
+            task = Task.Run(work);
 
-        Task.Run(work)
-            .ContinueWith(task =>
-                MyAPIGateway.Utilities.InvokeOnGameThread(() =>
-                {
-                    if (task.Status == TaskStatus.RanToCompletion)
-                        then(task.Result, null);
-                    else
-                        then(default, task.Exception?.GetBaseException());
-                })
+        if (task.IsCompleted)
+            Deliver(task, then);
+        else
+            task.ContinueWith(done =>
+                MyAPIGateway.Utilities.InvokeOnGameThread(() => Deliver(done, then))
             );
+    }
+
+    private static void Deliver<T>(Task<T> task, Action<T, Exception> then)
+    {
+        if (task.Status == TaskStatus.RanToCompletion)
+            then(task.Result, null);
+        else
+            then(default, task.Exception?.GetBaseException() ?? new TaskCanceledException());
     }
 
     // Starts a player's command, or says why not. End(steamId) ends it.
@@ -125,26 +124,36 @@ public sealed class HangarStorage
         reply(text);
     }
 
-    private List<HangarEntry> StoredEntries(ulong steamId) =>
-        PlayerEntries(clusterIndex?.Read(steamId).Entries ?? Config.HangarEntries, steamId);
-
-    private static List<HangarEntry> PlayerEntries(IEnumerable<HangarEntry> entries, ulong steamId)
+    // The entries the player sees, oldest first: their own, less those a load has claimed
+    private static List<HangarEntry> Visible(HangarPlayerState state, ulong steamId)
     {
         var owner = steamId.ToString(CultureInfo.InvariantCulture);
-        return entries
-            .Where(entry =>
+        var now = DateTimeOffset.UtcNow;
+        var claimed = new HashSet<string>(
+            state.Claims.Where(claim => claim.Live(now)).Select(claim => claim.EntryId)
+        );
+        return state
+            .Entries.Where(entry =>
                 entry.Scope == HangarEntryScope.Player
                 && string.Equals(entry.OwnerId, owner, StringComparison.OrdinalIgnoreCase)
+                && !claimed.Contains(entry.Id)
             )
             .OrderBy(entry => ParseDate(entry.SavedUtc))
             .ToList();
     }
 
+    // Drops the claims of loads that died halfway, before a record is written back
+    private static void Prune(HangarPlayerState state)
+    {
+        var now = DateTimeOffset.UtcNow;
+        state.Claims.RemoveAll(claim => !claim.Live(now));
+    }
+
     /// <summary>The player's entries, oldest first, then an error or null, on the game thread</summary>
     public void ListPlayerEntries(ulong steamId, Action<IReadOnlyList<HangarEntry>, string> done)
     {
-        Io(
-            () => StoredEntries(steamId),
+        Run(
+            async () => Visible(await store.ReadPlayer(steamId), steamId),
             (entries, failure) =>
             {
                 if (failure != null)
@@ -159,10 +168,7 @@ public sealed class HangarStorage
 
     /// <summary>The number of stored entries and of cooldowns, for the status command</summary>
     public void Counts(Action<(int Entries, int Cooldowns), Exception> done) =>
-        Io(
-            () => clusterIndex?.Counts() ?? (Config.HangarEntries.Count, Config.Cooldowns.Count),
-            done
-        );
+        Run(() => store.Counts(), done);
 
     // A save taken on the game thread: the grids' object builders and their entry, for the store
     private sealed class Snapshot
@@ -204,9 +210,9 @@ public sealed class HangarStorage
             return;
         }
 
-        // A first look without the lock, so that a full hangar or a cooldown takes no pilot out
-        Io(
-            () => clusterIndex?.Read(steamId),
+        // A first look, so that a full hangar or a cooldown takes no pilot out
+        Run(
+            () => store.ReadPlayer(steamId),
             (state, failure) =>
             {
                 if (failure != null)
@@ -230,13 +236,13 @@ public sealed class HangarStorage
                     return;
                 }
 
-                Io(
-                    () => Store(snapshot, playerRules: true, out _),
-                    (storeError, storeFailure) =>
+                Run(
+                    () => Store(snapshot, playerRules: true),
+                    (stored, storeFailure) =>
                     {
                         if (
                             storeFailure == null
-                            && storeError == null
+                            && stored.Error == null
                             && Config.RemoveOriginalOnSave
                         )
                             Close(snapshot.Grids);
@@ -244,7 +250,7 @@ public sealed class HangarStorage
                         Finish(
                             steamId,
                             reply,
-                            storeError
+                            stored.Error
                                 ?? $"Saved {entry.GridName} to hangar as {entry.Id.Substring(0, ShownIdLength)}.",
                             storeFailure
                         );
@@ -264,14 +270,7 @@ public sealed class HangarStorage
         out string error
     )
     {
-        var entries = PlayerEntries(state?.Entries ?? Config.HangarEntries, steamId);
-        if (Config.MaxEntriesPerPlayer > 0 && entries.Count >= Config.MaxEntriesPerPlayer)
-        {
-            error = $"Hangar is full. Limit: {Config.MaxEntriesPerPlayer}.";
-            return null;
-        }
-
-        if (!CheckCooldown(steamId, state, out error))
+        if (Full(state, steamId, out error) || !CheckCooldown(state, out error))
             return null;
 
         if (character.MarkedForClose || character.Closed)
@@ -313,6 +312,21 @@ public sealed class HangarStorage
         }
 
         return TakeSnapshot(steamId, ownerName, grids, zone, out error);
+    }
+
+    // Whether the player's slots are all taken; claimed entries still take one
+    private bool Full(HangarPlayerState state, ulong steamId, out string error)
+    {
+        var owner = steamId.ToString(CultureInfo.InvariantCulture);
+        var count = state.Entries.Count(entry =>
+            entry.Scope == HangarEntryScope.Player
+            && string.Equals(entry.OwnerId, owner, StringComparison.OrdinalIgnoreCase)
+        );
+        error =
+            Config.MaxEntriesPerPlayer > 0 && count >= Config.MaxEntriesPerPlayer
+                ? $"Hangar is full. Limit: {Config.MaxEntriesPerPlayer}."
+                : null;
+        return error != null;
     }
 
     // The grids' object builders and their entry, or null and why not when they break a limit
@@ -379,75 +393,45 @@ public sealed class HangarStorage
         };
     }
 
-    /// <summary>
-    /// The store side of a save, under the player's lease: the slot check, for a player's own save
-    /// the cooldown, then the blob and the entry. Null when it worked, else why not; full when the
-    /// hangar has no free slot. On a worker in a cluster.
-    /// </summary>
-    private string Store(Snapshot snapshot, bool playerRules, out bool full)
+    private sealed class Stored
     {
-        full = false;
+        public string Error;
+        public bool Full;
+    }
+
+    /// <summary>
+    /// The store side of a save: the blob, then the entry added to the player's record over the
+    /// version it read, with the slot check and, for a player's own save, the cooldown. The blob
+    /// goes again when the entry can't be added.
+    /// </summary>
+    private async Task<Stored> Store(Snapshot snapshot, bool playerRules)
+    {
         var steamId = snapshot.SteamId;
-        using var lease = clusterIndex?.Acquire(steamId);
-        var entries = PlayerEntries(lease?.State.Entries ?? Config.HangarEntries, steamId);
-        if (Config.MaxEntriesPerPlayer > 0 && entries.Count >= Config.MaxEntriesPerPlayer)
-        {
-            full = true;
-            return $"Hangar is full. Limit: {Config.MaxEntriesPerPlayer}.";
-        }
-
-        if (playerRules && !CheckCooldown(steamId, lease?.State, out var error))
-            return error;
-
-        EnsureStorage();
         var entry = snapshot.Entry;
-        var absolutePath = Path.Combine(StorageRoot, entry.BlobPath);
-        var temporary = lease is null
-            ? absolutePath
-            : absolutePath + ".tmp-" + Guid.NewGuid().ToString("N");
-        bool saved;
-        try
+        var blob = GridSerializer.Write(snapshot.Definitions);
+        if (blob == null)
+            return new Stored { Error = "Failed to write grid data." };
+        await store.PutBlob(entry.BlobPath, blob);
+        for (var attempt = 0; attempt < Attempts; attempt++)
         {
-            saved = GridSerializer.Write(temporary, snapshot.Definitions);
-            if (saved && lease is not null)
+            var state = await store.ReadPlayer(steamId);
+            Prune(state);
+            string error = null;
+            var full = Full(state, steamId, out error);
+            if (full || playerRules && !CheckCooldown(state, out error))
             {
-                using (
-                    var file = new FileStream(
-                        temporary,
-                        FileMode.Open,
-                        FileAccess.ReadWrite,
-                        FileShare.ReadWrite
-                    )
-                )
-                    file.Flush(true);
-                File.Move(temporary, absolutePath);
+                await store.DeleteBlob(entry.BlobPath);
+                return new Stored { Error = error, Full = full };
             }
-        }
-        finally
-        {
-            if (lease is not null)
-                TryDelete(temporary);
-        }
-        if (!saved)
-            return "Failed to write grid data.";
 
-        if (lease is null)
-        {
-            Config.HangarEntries.Add(entry);
-            Config.NotifyChanged(nameof(Config.HangarEntries));
+            state.Entries.Add(entry);
             if (playerRules)
-                SetCooldown(steamId);
-            plugin.SaveConfig();
+                state.LastSaveUtc = entry.SavedUtc;
+            if (await store.ReplacePlayer(steamId, state))
+                return new Stored();
         }
-        else
-        {
-            lease.State.Entries.Add(entry);
-            if (playerRules)
-                lease.State.LastSaveUtc = entry.SavedUtc;
-            lease.Save();
-        }
-
-        return null;
+        await store.DeleteBlob(entry.BlobPath);
+        return new Stored { Error = "Hangar is busy, try again in a moment." };
     }
 
     private static void Close(IEnumerable<MyCubeGrid> grids)
@@ -463,7 +447,7 @@ public sealed class HangarStorage
     /// For another plugin, see <see cref="HangarHooks.Store"/>: the rules that are the player's own to
     /// keep don't apply, as they didn't ask for this. It takes a slot and fits an entry's limits, and
     /// the grids always leave the world. Full: there is no free slot. Blocks the game thread on the
-    /// store; <see cref="StoreFor(ulong, string, IReadOnlyList{MyCubeGrid}, Vector3D, Action{bool, bool, string})"/> doesn't.
+    /// store; <see cref="StoreFor"/> doesn't.
     /// </summary>
     public bool TryStoreFor(
         ulong steamId,
@@ -485,7 +469,9 @@ public sealed class HangarStorage
         if (snapshot == null)
             return false;
 
-        error = Store(snapshot, playerRules: false, out full);
+        var stored = Store(snapshot, playerRules: false).GetAwaiter().GetResult();
+        full = stored.Full;
+        error = stored.Error;
         if (error != null)
             return false;
 
@@ -518,35 +504,37 @@ public sealed class HangarStorage
             return;
         }
 
-        var full = false;
-        Io(
-            () => Store(snapshot, playerRules: false, out full),
-            (storeError, failure) =>
+        Run(
+            () => Store(snapshot, playerRules: false),
+            (stored, failure) =>
             {
                 if (failure != null)
                 {
                     plugin.Log.Error(failure, "Hangar storage failed");
-                    storeError = failure.Message;
+                    done(false, false, failure.Message);
+                    return;
                 }
-                else if (storeError == null)
+                if (stored.Error == null)
                     Close(snapshot.Grids);
-                done(storeError == null, full, storeError);
+                done(stored.Error == null, stored.Full, stored.Error);
             }
         );
     }
 
-    // What the first part of a load read: the entry and its grids, or why not
+    // What the first part of a load got: the claimed entry and its grids, or why not
     private sealed class Fetched
     {
         public HangarEntry Entry;
+        public string Token;
         public List<MyObjectBuilder_CubeGrid> Grids;
         public string Error;
     }
 
     /// <summary>
-    /// Loads a stored grid and replies on the game thread. The entry and its blob are read on a worker
-    /// in a cluster, the grids are placed and spawned on the game thread, then the entry and the blob
-    /// are removed on a worker again. A load that fails anywhere before the spawn changes nothing.
+    /// Loads a stored grid and replies on the game thread. On a worker in a cluster, the entry is
+    /// claimed in the player's record, so no other load anywhere can take it, and its blob read; the
+    /// grids are placed and spawned on the game thread; then the entry and its blob are removed on a
+    /// worker again. A load that stops before the spawn gives the claim back.
     /// </summary>
     public void LoadPlayerGrid(
         ulong steamId,
@@ -580,8 +568,8 @@ public sealed class HangarStorage
             return;
         }
 
-        Io(
-            () => Fetch(steamId, selector),
+        Run(
+            () => Claim(steamId, selector),
             (fetched, failure) =>
             {
                 if (failure != null || fetched.Error != null)
@@ -604,7 +592,18 @@ public sealed class HangarStorage
                     )
                 )
                 {
-                    Finish(steamId, reply, error, null);
+                    Run(
+                        () => Release(steamId, fetched.Token),
+                        (_, releaseFailure) =>
+                        {
+                            if (releaseFailure != null)
+                                plugin.Log.Error(
+                                    releaseFailure,
+                                    $"Hangar could not give back the claim on {entry.Id} of {steamId}"
+                                );
+                            Finish(steamId, reply, error, null);
+                        }
+                    );
                     return;
                 }
 
@@ -619,11 +618,12 @@ public sealed class HangarStorage
                     moved > 0
                         ? $"Loaded {entry.GridName} from hangar, {moved:0} m from where it was saved as that spot is taken."
                         : $"Loaded {entry.GridName} from hangar.";
-                Io(
-                    () => Forget(steamId, entry),
+                Run(
+                    () => Forget(steamId, entry, fetched.Token),
                     (_, forgetFailure) =>
                     {
-                        // The grid is out already: tell the player so, and the log why it's still listed
+                        // The grid is out and the claim keeps the entry from loading again until
+                        // it expires: tell the player it loaded, and the log why it's still listed
                         if (forgetFailure != null)
                             plugin.Log.Error(
                                 forgetFailure,
@@ -636,42 +636,84 @@ public sealed class HangarStorage
         );
     }
 
-    // The entry the selector picks and its grids, read under the lease so a save in progress is whole
-    private Fetched Fetch(ulong steamId, string selector)
+    // Claims the entry the selector picks and reads its grids
+    private async Task<Fetched> Claim(ulong steamId, string selector)
     {
-        using var lease = clusterIndex?.Acquire(steamId);
-        var entries = PlayerEntries(lease?.State.Entries ?? Config.HangarEntries, steamId);
-        if (!TryResolvePlayerEntry(entries, selector, out var entry, out var error))
-            return new Fetched { Error = error };
-        if (!GridSerializer.Load(GetAbsoluteBlobPath(entry), out var grids))
-            return new Fetched { Error = "Stored grid data is missing or unreadable." };
-        return new Fetched { Entry = entry, Grids = grids };
+        for (var attempt = 0; attempt < Attempts; attempt++)
+        {
+            var state = await store.ReadPlayer(steamId);
+            Prune(state);
+            if (
+                !TryResolvePlayerEntry(
+                    Visible(state, steamId),
+                    selector,
+                    out var entry,
+                    out var error
+                )
+            )
+                return new Fetched { Error = error };
+
+            var token = Guid.NewGuid().ToString("N");
+            state.Claims.Add(
+                new HangarClaim
+                {
+                    EntryId = entry.Id,
+                    Token = token,
+                    Utc = DateTimeOffset.UtcNow.ToString("O"),
+                }
+            );
+            if (!await store.ReplacePlayer(steamId, state))
+                continue;
+
+            var blob = await store.GetBlob(entry.BlobPath);
+            if (blob == null || !GridSerializer.Load(blob, out var grids))
+            {
+                await Release(steamId, token);
+                return new Fetched { Error = "Stored grid data is missing or unreadable." };
+            }
+            return new Fetched
+            {
+                Entry = entry,
+                Token = token,
+                Grids = grids,
+            };
+        }
+        return new Fetched { Error = "Hangar is busy, try again in a moment." };
     }
 
-    // Removes a loaded or deleted entry and its blob. False when it was gone already.
-    private bool Forget(ulong steamId, HangarEntry entry)
+    // Gives a claim back: the load stopped before the spawn
+    private async Task<bool> Release(ulong steamId, string token)
     {
-        bool found;
-        using (var lease = clusterIndex?.Acquire(steamId))
+        for (var attempt = 0; attempt < Attempts; attempt++)
         {
+            var state = await store.ReadPlayer(steamId);
+            Prune(state);
+            if (state.Claims.RemoveAll(claim => claim.Token == token) == 0)
+                return false;
+            if (await store.ReplacePlayer(steamId, state))
+                return true;
+        }
+        throw new IOException("The player's record kept changing");
+    }
+
+    // Removes a loaded entry with its claim, then its blob
+    private async Task<bool> Forget(ulong steamId, HangarEntry entry, string token)
+    {
+        for (var attempt = 0; attempt < Attempts; attempt++)
+        {
+            var state = await store.ReadPlayer(steamId);
+            Prune(state);
+            state.Claims.RemoveAll(claim => claim.Token == token);
             var id = entry.Id;
-            if (lease is not null)
+            if (state.Entries.RemoveAll(e => e.Id == id) == 0)
+                plugin.Log.Warning($"Hangar entry {id} of {steamId} was gone already");
+            if (await store.ReplacePlayer(steamId, state))
             {
-                found = lease.State.Entries.RemoveAll(e => e.Id == id) > 0;
-                if (found)
-                    lease.Save();
-            }
-            else
-            {
-                found = Config.HangarEntries.RemoveAll(e => e.Id == id) > 0;
-                Config.NotifyChanged(nameof(Config.HangarEntries));
-                plugin.SaveConfig();
+                await store.DeleteBlob(entry.BlobPath);
+                return true;
             }
         }
-        TryDelete(GetAbsoluteBlobPath(entry));
-        if (!found)
-            plugin.Log.Warning($"Hangar entry {entry.Id} of {steamId} was gone already");
-        return found;
+        throw new IOException("The player's record kept changing");
     }
 
     // Where the grids come back: moves them, then asks the BeforeLoad hook. Game thread.
@@ -760,27 +802,30 @@ public sealed class HangarStorage
             return;
         }
 
-        Io(
-            () =>
+        Run(
+            async () =>
             {
-                using var lease = clusterIndex?.Acquire(steamId);
-                var entries = PlayerEntries(lease?.State.Entries ?? Config.HangarEntries, steamId);
-                if (!TryResolvePlayerEntry(entries, selector, out var entry, out var why))
-                    return why;
-                var id = entry.Id;
-                if (lease is not null)
+                for (var attempt = 0; attempt < Attempts; attempt++)
                 {
-                    lease.State.Entries.RemoveAll(e => e.Id == id);
-                    lease.Save();
+                    var state = await store.ReadPlayer(steamId);
+                    Prune(state);
+                    if (
+                        !TryResolvePlayerEntry(
+                            Visible(state, steamId),
+                            selector,
+                            out var entry,
+                            out var why
+                        )
+                    )
+                        return why;
+                    var id = entry.Id;
+                    state.Entries.RemoveAll(e => e.Id == id);
+                    if (!await store.ReplacePlayer(steamId, state))
+                        continue;
+                    await store.DeleteBlob(entry.BlobPath);
+                    return $"Removed {entry.GridName} from hangar.";
                 }
-                else
-                {
-                    Config.HangarEntries.RemoveAll(e => e.Id == id);
-                    Config.NotifyChanged(nameof(Config.HangarEntries));
-                    plugin.SaveConfig();
-                }
-                TryDelete(GetAbsoluteBlobPath(entry));
-                return $"Removed {entry.GridName} from hangar.";
+                return "Hangar is busy, try again in a moment.";
             },
             (text, failure) => Finish(steamId, reply, text, failure)
         );
@@ -874,23 +919,16 @@ public sealed class HangarStorage
         return false;
     }
 
-    private bool CheckCooldown(ulong steamId, HangarPlayerState state, out string error)
+    private bool CheckCooldown(HangarPlayerState state, out string error)
     {
         error = null;
         if (Config.SaveCooldownMinutes <= 0)
             return true;
 
-        var timestamp = state is null
-            ? Config
-                .Cooldowns.FirstOrDefault(c =>
-                    c.SteamId == steamId.ToString(CultureInfo.InvariantCulture)
-                )
-                .LastSaveUtc
-            : state.LastSaveUtc;
         if (
-            string.IsNullOrWhiteSpace(timestamp)
+            string.IsNullOrWhiteSpace(state.LastSaveUtc)
             || !DateTimeOffset.TryParse(
-                timestamp,
+                state.LastSaveUtc,
                 CultureInfo.InvariantCulture,
                 DateTimeStyles.RoundtripKind,
                 out var lastSave
@@ -905,45 +943,6 @@ public sealed class HangarStorage
         var remaining = availableAt - DateTimeOffset.UtcNow;
         error = $"Save cooldown active for {Math.Ceiling(remaining.TotalMinutes)} more minutes.";
         return false;
-    }
-
-    private void SetCooldown(ulong steamId)
-    {
-        var id = steamId.ToString(CultureInfo.InvariantCulture);
-        Config.Cooldowns.RemoveAll(c => c.SteamId == id);
-        Config.Cooldowns.Add(
-            new HangarCooldown { SteamId = id, LastSaveUtc = DateTimeOffset.UtcNow.ToString("O") }
-        );
-        Config.NotifyChanged(nameof(Config.Cooldowns));
-    }
-
-    private string GetAbsoluteBlobPath(HangarEntry entry)
-    {
-        if (clusterIndex is not null)
-        {
-            var parts = entry.BlobPath?.Split('/');
-            if (
-                parts?.Length != 3
-                || parts[0] != BlobDirectoryName
-                || !ulong.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out _)
-                || !Guid.TryParseExact(Path.GetFileNameWithoutExtension(parts[2]), "N", out _)
-                || Path.GetExtension(parts[2]) != ".sbc"
-            )
-                throw new InvalidDataException("Stored Hangar blob path is invalid.");
-            return Path.Combine(StorageRoot, parts[0], parts[1], parts[2]);
-        }
-        return Path.IsPathRooted(entry.BlobPath)
-            ? entry.BlobPath
-            : Path.Combine(
-                new[] { StorageRoot }
-                    .Concat(
-                        entry.BlobPath.Split(
-                            new[] { '/', '\\' },
-                            StringSplitOptions.RemoveEmptyEntries
-                        )
-                    )
-                    .ToArray()
-            );
     }
 
     private void MoveNearCharacter(
@@ -1224,18 +1223,5 @@ public sealed class HangarStorage
     {
         var parsed = ParseDate(value);
         return parsed == DateTimeOffset.MinValue ? "unknown" : parsed.ToString("u");
-    }
-
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-                File.Delete(path);
-        }
-        catch
-        {
-            // Keeping the index correct is more important than failing a player command over stale blobs.
-        }
     }
 }

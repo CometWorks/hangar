@@ -89,7 +89,6 @@ public class Plugin : IPlugin, ICommonPlugin
         try
         {
             Storage = new HangarStorage(this);
-            Storage.EnsureStorage();
         }
         catch (Exception exception)
         {

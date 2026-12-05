@@ -67,7 +67,7 @@ public sealed class ProbeCommands : CommandModule
 
     private static object Storage => Get(Plugin, "Storage");
 
-    private static bool Clustered => Get(Storage, "clusterIndex") != null;
+    private static bool Clustered => Get(Storage, "store").GetType().Name == "FileHangarStore";
 
     private static string StorageRoot => (string)Get(Storage, "StorageRoot");
 
