@@ -229,6 +229,36 @@ def test_ship_changed_during_store_stays(cluster):
     assert list((NODES[0].storage / "GridBlobs").rglob("*.sbc")) == []
 
 
+@pytest.mark.parametrize("outcome", ["stayed", "left"])
+def test_store_waits_for_a_handover(cluster, outcome):
+    """A grid a cluster handover is moving while its store runs (SE-2286):
+    the store waits for the move's end. Kept here (stayed), the grid leaves the
+    world into the Hangar. Moved (left), its entry goes again, so the grid lives
+    on in one place only. Here the hook is called directly; a real move would
+    also take the grid off this node."""
+    a1 = cluster.a1
+    cluster.paste(a1, "Mover")
+    with Held(2.0):
+        assert store_async(a1, "Mover") == "running"
+        assert a1.probe("handover", "leaving", '"Mover"') == "Probe handover: leaving"
+    # The store has written its entry by now, but the handover holds the outcome
+    time.sleep(3)
+    assert a1.probe("storelast") == "Probe storelast: running"
+    assert cluster.grid(a1, "Mover") == 1
+    assert a1.entries() == []
+    assert a1.probe("handover", outcome, '"Mover"') == f"Probe handover: {outcome}"
+    result = store_result(a1)
+    if outcome == "stayed":
+        assert result == "stored=True|full=False|error=", result
+        assert cluster.grid(a1, "Mover") == 0
+        assert a1.entries() == ["Mover"]
+    else:
+        assert result.startswith("stored=False") and "moved" in result, result
+        assert cluster.grid(a1, "Mover") == 1
+        wait_until(lambda: a1.entries() == [], 15, "the entry taken back")
+        assert list((NODES[0].storage / "GridBlobs").rglob("*.sbc")) == []
+
+
 def claim(state, entry_id: str, minutes_ago: float) -> None:
     """Makes a load's claim on an entry the record's only claim, as a node
     that is spawning it would write it"""

@@ -512,6 +512,29 @@ public sealed class ProbeCommands : CommandModule
     [Permission(MyPromoteLevel.Admin)]
     public string StoreLast() => "Probe storelast: " + lastStore;
 
+    // SE-2286: what a cluster handover tells Hangar about a grid, called directly: these nodes have
+    // no Gateway, so no real handover reaches them
+    [Command(
+        "handover",
+        "Calls Hangar's grid handover hook for the biggest grid of this name: leaving, left or stayed."
+    )]
+    [Permission(MyPromoteLevel.Admin)]
+    public string Handover(string step, string name)
+    {
+        var grid = Named(name).First();
+        var type = Plugin.GetType().Assembly.GetType("ServerPlugin.StoresInFlight+Handover", true);
+        var hook = Activator.CreateInstance(type, true);
+        var method = step switch
+        {
+            "leaving" => "Leaving",
+            "left" => "Left",
+            "stayed" => "Stayed",
+            _ => throw new ArgumentException("leaving, left or stayed"),
+        };
+        type.GetMethod(method).Invoke(hook, new object[] { grid.EntityId });
+        return "Probe handover: " + step;
+    }
+
     [Command("grind", "Removes one block of the biggest grid of this name.")]
     [Permission(MyPromoteLevel.Admin)]
     public string Grind(string name)
