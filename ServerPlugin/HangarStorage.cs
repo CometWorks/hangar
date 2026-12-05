@@ -230,7 +230,8 @@ public sealed class HangarStorage
                     state,
                     out error
                 );
-                if (snapshot == null)
+                var removes = Config.RemoveOriginalOnSave;
+                if (snapshot == null || removes && !StoresInFlight.Take(snapshot.Grids, out error))
                 {
                     Finish(steamId, reply, error, null);
                     return;
@@ -240,19 +241,19 @@ public sealed class HangarStorage
                     () => Store(snapshot, playerRules: true),
                     (stored, storeFailure) =>
                     {
-                        if (
-                            storeFailure == null
-                            && stored.Error == null
-                            && Config.RemoveOriginalOnSave
-                        )
-                            Close(snapshot.Grids);
                         var entry = snapshot.Entry;
-                        Finish(
-                            steamId,
-                            reply,
-                            stored.Error
-                                ?? $"Saved {entry.GridName} to hangar as {entry.Id.Substring(0, ShownIdLength)}.",
-                            storeFailure
+                        var saved =
+                            $"Saved {entry.GridName} to hangar as {entry.Id.Substring(0, ShownIdLength)}.";
+                        if (storeFailure != null || stored.Error != null || !removes)
+                        {
+                            if (removes)
+                                StoresInFlight.Release(snapshot.Grids);
+                            Finish(steamId, reply, stored?.Error ?? saved, storeFailure);
+                            return;
+                        }
+                        Land(
+                            snapshot,
+                            landed => Finish(steamId, reply, landed ? saved : Moved, null)
                         );
                     }
                 );
@@ -466,8 +467,9 @@ public sealed class HangarStorage
         }
 
         var snapshot = TakeSnapshot(steamId, ownerName, grids, AdminZoneAt(zoneAt), out error);
-        if (snapshot == null)
+        if (snapshot == null || !StoresInFlight.Take(grids, out error))
             return false;
+        StoresInFlight.Release(grids);
 
         var stored = Store(snapshot, playerRules: false).GetAwaiter().GetResult();
         full = stored.Full;
@@ -498,7 +500,7 @@ public sealed class HangarStorage
         }
 
         var snapshot = TakeSnapshot(steamId, ownerName, grids, AdminZoneAt(zoneAt), out var error);
-        if (snapshot == null)
+        if (snapshot == null || !StoresInFlight.Take(grids, out error))
         {
             done(false, false, error);
             return;
@@ -508,17 +510,67 @@ public sealed class HangarStorage
             () => Store(snapshot, playerRules: false),
             (stored, failure) =>
             {
-                if (failure != null)
+                if (failure != null || stored.Error != null)
                 {
-                    plugin.Log.Error(failure, "Hangar storage failed");
-                    done(false, false, failure.Message);
+                    StoresInFlight.Release(snapshot.Grids);
+                    if (failure != null)
+                        plugin.Log.Error(failure, "Hangar storage failed");
+                    done(false, stored?.Full ?? false, failure?.Message ?? stored.Error);
                     return;
                 }
-                if (stored.Error == null)
-                    Close(snapshot.Grids);
-                done(stored.Error == null, stored.Full, stored.Error);
+                Land(snapshot, landed => done(landed, false, landed ? null : Moved));
             }
         );
+    }
+
+    private const string Moved =
+        "The grid moved or changed while it was being stored, so it stays.";
+
+    // Closes the stored grids, or, when they moved or changed meanwhile, takes their entry back out
+    private void Land(Snapshot snapshot, Action<bool> landed)
+    {
+        StoresInFlight.Land(
+            snapshot.Grids,
+            closed =>
+            {
+                if (!closed)
+                {
+                    plugin.Log.Info(
+                        $"Hangar: '{snapshot.Entry.GridName}' of {snapshot.SteamId} moved or changed during its store, taking the entry back"
+                    );
+                    Run(
+                        () => Unstore(snapshot),
+                        (_, failure) =>
+                        {
+                            if (failure != null)
+                                plugin.Log.Error(
+                                    failure,
+                                    $"Hangar: entry {snapshot.Entry.Id} of {snapshot.SteamId} stays, its grid too"
+                                );
+                        }
+                    );
+                }
+                landed(closed);
+            }
+        );
+    }
+
+    // Removes a stored entry and its blob again
+    private async Task<bool> Unstore(Snapshot snapshot)
+    {
+        for (var attempt = 0; attempt < Attempts; attempt++)
+        {
+            var state = await store.ReadPlayer(snapshot.SteamId);
+            Prune(state);
+            if (state.Entries.RemoveAll(entry => entry.Id == snapshot.Entry.Id) == 0)
+                break;
+            if (await store.ReplacePlayer(snapshot.SteamId, state))
+                break;
+            if (attempt == Attempts - 1)
+                throw new IOException("the record kept changing");
+        }
+        await store.DeleteBlob(snapshot.Entry.BlobPath);
+        return true;
     }
 
     // What the first part of a load got: the claimed entry and its grids, or why not

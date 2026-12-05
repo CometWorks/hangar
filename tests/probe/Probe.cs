@@ -67,7 +67,7 @@ public sealed class ProbeCommands : CommandModule
 
     private static object Storage => Get(Plugin, "Storage");
 
-    private static bool Clustered => Get(Storage, "store").GetType().Name == "FileHangarStore";
+    private static bool Clustered => Get(Storage, "store").GetType().Name == "SharedHangarStore";
 
     private static string StorageRoot => (string)Get(Storage, "StorageRoot");
 
@@ -138,8 +138,11 @@ public sealed class ProbeCommands : CommandModule
     {
         if (Clustered)
         {
-            foreach (string file in Directory.GetFiles(Path.Combine(StorageRoot, "Players")))
-                File.Delete(file);
+            // The folder appears with the first record
+            string players = Path.Combine(StorageRoot, "Players");
+            if (Directory.Exists(players))
+                foreach (string file in Directory.GetFiles(players))
+                    File.Delete(file);
         }
         else
         {
@@ -480,6 +483,45 @@ public sealed class ProbeCommands : CommandModule
                 .GetMethod("Store")
                 .Invoke(null, new object[] { steamId, "Stored", grids, new Vector3D(x, y, z) });
         return $"Probe store: stored={stored}|full={full}|error={error}";
+    }
+
+    private static string lastStore = "none";
+
+    // As Octahedron's shipyard does: the store runs on, the result comes later (SE-2286)
+    [Command(
+        "storeasync",
+        "Calls HangarHooks.StoreAsync on a grid, for a player, with this point for the zone; storeasync last gives the result."
+    )]
+    [Permission(MyPromoteLevel.Admin)]
+    public string StoreAsync(string name, ulong steamId, double x, double y, double z)
+    {
+        var grid = Named(name).First();
+        var grids = MyCubeGridGroups
+            .Static.Mechanical.GetGroup(grid)
+            .Nodes.Select(n => n.NodeData)
+            .ToList();
+        lastStore = "running";
+        Action<bool, bool, string> done = (stored, full, error) =>
+            lastStore = $"stored={stored}|full={full}|error={error}";
+        Plugin
+            .GetType()
+            .Assembly.GetType("ServerPlugin.HangarHooks")
+            .GetMethod("StoreAsync")
+            .Invoke(null, new object[] { steamId, "Stored", grids, new Vector3D(x, y, z), done });
+        return "Probe storeasync: " + lastStore;
+    }
+
+    [Command("storelast", "The result of the last storeasync, or running.")]
+    [Permission(MyPromoteLevel.Admin)]
+    public string StoreLast() => "Probe storelast: " + lastStore;
+
+    [Command("grind", "Removes one block of the biggest grid of this name.")]
+    [Permission(MyPromoteLevel.Admin)]
+    public string Grind(string name)
+    {
+        var grid = Named(name).First();
+        grid.RazeBlock(grid.GetBlocks().Last().Position);
+        return "Probe grind: done";
     }
 
     [Command("patched", "The game methods Hangar's Harmony patches are on.")]

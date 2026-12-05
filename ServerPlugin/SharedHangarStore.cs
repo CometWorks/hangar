@@ -49,14 +49,23 @@ internal sealed class SharedHangarStore : IHangarStore
 
     public bool Local => false;
 
+    // With the storage service the data is not on this host. Without it the store is the plugin's
+    // shared directory, which the status command and the tests' probe name by its path.
     public string Location
     {
         get
         {
             var service = Environment.GetEnvironmentVariable(PluginStorage.StorageServiceVariable);
-            return string.IsNullOrWhiteSpace(service)
-                ? PluginStorage.Root ?? "no shared storage"
-                : "storage service " + service;
+            if (!string.IsNullOrWhiteSpace(service))
+                return "storage service " + service;
+            try
+            {
+                return PluginStorage.GetSharedDirectory(HangarStorage.PluginId);
+            }
+            catch (InvalidOperationException)
+            {
+                return "no shared storage";
+            }
         }
     }
 
