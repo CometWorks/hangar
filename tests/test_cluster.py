@@ -290,7 +290,8 @@ def reply(player: Player, before: set, timeout: float = 30) -> str:
             (
                 t
                 for s, t in player.chat_since(before)
-                if t.startswith(("Saved", "Hangar")) and "still busy" not in t
+                if t.startswith(("Saved", "Hangar", "The grid"))
+                and "still busy" not in t
             ),
             None,
         ),
