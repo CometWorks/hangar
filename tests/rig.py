@@ -29,6 +29,7 @@ Paths, all overridable by environment variables:
     HG_BIN64                 Bin64 of the game client
     HG_GAME_CFG              SpaceEngineers.cfg the clients start from
     HG_REMOTE_REPO           Remote plugin working copy
+    HG_RELEASED_REPO         checkout of the released Hangar version, for test_upgrade.py
     HG_DIRECT_TRANSPORT_REPO DirectTransport working copy
 
 The servers and the clients download hub plugins from GitHub. On a machine
@@ -222,6 +223,7 @@ class Server:
         self.world = self.data / "Saves" / "HangarTest"
         self.plugin_cfg = self.data / "Hangar.cfg"
         self.env = {"SE_DIRECT_TRANSPORT": "1"}
+        self.plugin_repo = REPO
         if node_id:
             self.env |= {"CLUSTER_NODE_ID": node_id, "CLUSTER_SHARED_ROOT": str(SHARED)}
 
@@ -231,6 +233,23 @@ class Server:
         if "CLUSTER_NODE_ID" in self.env:
             return next((SHARED / "plugins").glob("17C928CE-*"))
         return self.data / "Hangar"
+
+    def use_plugin(self, repo: Path) -> None:
+        """The Hangar working copy this server loads at its next start, with
+        that copy's probe. The upgrade tests switch between this repository and
+        a checkout of the released version."""
+        self.plugin_repo = repo
+        write_sources(
+            self.config / "Sources" / "sources.xml",
+            {
+                "hangar": (repo, "Hangar.xml"),
+                "hangar-probe": (repo / "tests" / "probe", "HangarProbe.xml"),
+                "direct-transport": (
+                    DIRECT_TRANSPORT_REPO,
+                    "DirectTransportServer.xml",
+                ),
+            },
+        )
 
     def prepare(self, admins) -> None:
         """Magnetar's config and the dedicated config. The world is written
@@ -243,17 +262,7 @@ class Server:
             shutil.copy(template / "config.xml", self.config / "config.xml")
             if (template / "GitHub").exists():
                 shutil.copytree(template / "GitHub", self.config / "GitHub")
-        write_sources(
-            self.config / "Sources" / "sources.xml",
-            {
-                "hangar": (REPO, "Hangar.xml"),
-                "hangar-probe": (PROBE, "HangarProbe.xml"),
-                "direct-transport": (
-                    DIRECT_TRANSPORT_REPO,
-                    "DirectTransportServer.xml",
-                ),
-            },
-        )
+        self.use_plugin(self.plugin_repo)
         (self.config / "Profiles").mkdir(exist_ok=True)
         (self.config / "Profiles" / "Current.xml").write_text(
             profile_xml(["direct-transport", HANGAR_ID, PROBE_ID]),

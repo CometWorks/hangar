@@ -67,7 +67,7 @@ public sealed class ProbeCommands : CommandModule
 
     private static object Storage => Get(Plugin, "Storage");
 
-    private static bool Clustered => Get(Storage, "store").GetType().Name == "FileHangarStore";
+    private static bool Clustered => Get(Storage, "store").GetType().Name != "ConfigHangarStore";
 
     private static string StorageRoot => (string)Get(Storage, "StorageRoot");
 
@@ -138,8 +138,11 @@ public sealed class ProbeCommands : CommandModule
     {
         if (Clustered)
         {
-            foreach (string file in Directory.GetFiles(Path.Combine(StorageRoot, "Players")))
-                File.Delete(file);
+            // The folder appears with the first record
+            string players = Path.Combine(StorageRoot, "Players");
+            if (Directory.Exists(players))
+                foreach (string file in Directory.GetFiles(players))
+                    File.Delete(file);
         }
         else
         {

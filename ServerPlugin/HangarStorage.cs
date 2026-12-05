@@ -54,7 +54,23 @@ public sealed class HangarStorage
                 throw new InvalidDataException(
                     "Legacy Hangar entries and cooldowns must be migrated with their grid blobs before clustered use."
                 );
+            // The storage service of a cluster on several hosts is reached through the Plugin SDK's
+            // shared store (contract 1.2). A cluster without the service keeps the shared directory
+            // and its lock files, as before, so nodes on the previous Hangar version can share it.
+            var service = !string.IsNullOrWhiteSpace(
+                Environment.GetEnvironmentVariable("CLUSTER_STORAGE")
+            );
+#if PLUGIN_SDK_1_2
+            store = service
+                ? new SharedHangarStore(PluginStorage.GetSharedStore(PluginId))
+                : new FileHangarStore(PluginStorage.GetSharedDirectory(PluginId));
+#else
+            if (service)
+                throw new InvalidOperationException(
+                    "This cluster has a storage service, which Hangar reaches through Plugin SDK contract 1.2: update Magnetar to 2.4.3.13 or later."
+                );
             store = new FileHangarStore(PluginStorage.GetSharedDirectory(PluginId));
+#endif
         }
         else
         {

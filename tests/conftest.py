@@ -181,7 +181,7 @@ def game():
 @pytest.fixture(autouse=True)
 def fresh(request):
     """An empty hangar, the base config and a new spot for player A"""
-    if request.module.__name__ == "test_cluster":
+    if request.module.__name__ in ("test_cluster", "test_upgrade"):
         yield
         return
     game = request.getfixturevalue("game")
@@ -194,7 +194,7 @@ def fresh(request):
 def pytest_collection_modifyitems(items):
     """The restart tests go last but one, the cluster tests last: a failed
     restart would take the session down with it"""
-    order = {"test_restart": 1, "test_cluster": 2}
+    order = {"test_restart": 1, "test_cluster": 2, "test_upgrade": 3}
     items.sort(key=lambda item: order.get(item.module.__name__, 0))
 
 

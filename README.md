@@ -86,10 +86,27 @@ majority ownership and `AdminSafeZonesOnly` don't apply and the cooldown doesn't
 slot limit and an entry's block and PCU limits do. The result says whether it was stored,
 whether the player has no free slot, and any other reason.
 
-The cluster launcher must set `CLUSTER_SHARED_ROOT`. For several Host machines,
-that path must be the same shared filesystem on every Host and support advisory
-file locks and atomic rename. Quasar currently provides the path automatically
-for a single Host; its multi-Host setup does not provision a shared mount.
+The cluster provides the storage. On one Host the launcher sets
+`CLUSTER_SHARED_ROOT`, a directory all nodes see, which must support advisory
+file locks and atomic rename; Quasar provides it automatically. A cluster on
+several Host machines runs the cluster's storage service instead
+(`CLUSTER_STORAGE`): the nodes of every Host reach the same data over the
+network through the Plugin SDK's shared store, each call is one round trip to
+the main Host, and a player's record is replaced with compare-and-set on the
+version it was read at instead of under a lock file. Nothing blocks when a
+Host's link is down: the command answers that the storage is not reachable and
+leaves the grid where it is. The files are the same in both cases
+(`Players/<steam id>.xml`, `GridBlobs/<steam id>/<guid>.sbc`), so a cluster can
+change from one to the other without converting anything.
+
+The storage service needs Magnetar 2.4.3.13 or later (Plugin SDK contract 1.2).
+On an older Magnetar Hangar works as before on a plain server and on a one-Host
+cluster, and refuses to load in a cluster that announces a storage service.
+Update all nodes of a cluster together. A node on the previous Hangar version
+reads and writes the same files and corrupts nothing, but it drops the claims
+this version puts into a player's record while a save or a load is in flight.
+A downgrade needs no step: the previous version reads the records as they are.
+
 Hangar refuses to start in a cluster when legacy config entries or cooldowns
 are present. This version does not migrate them. Keep the original standalone
 config and grid blobs intact; start with an empty cluster Hangar or migrate the
