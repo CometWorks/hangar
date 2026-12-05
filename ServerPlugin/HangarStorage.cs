@@ -50,7 +50,7 @@ public sealed class HangarStorage
                 throw new InvalidDataException(
                     "Legacy Hangar entries and cooldowns must be migrated with their grid blobs before clustered use."
                 );
-            store = new FileHangarStore(PluginStorage.GetSharedDirectory(PluginId));
+            store = new SharedHangarStore(PluginStorage.GetSharedStore(PluginId));
         }
         else
         {

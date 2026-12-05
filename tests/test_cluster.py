@@ -101,17 +101,18 @@ def test_entry_saved_on_one_node_loads_on_the_other(cluster):
 
 def test_storage_wait_leaves_the_game_thread_free(cluster):
     """A save that waits on the shared storage doesn't hold up the game thread
-    (SE-2279). Another process holds the player's lock file for a while, as a
-    node on the far end of a slow network mount would: the node keeps answering
-    other commands meanwhile, and the save goes through once the lock is free."""
+    (SE-2279). Another process holds the store's write lock for a while, as a
+    slow storage would: the node keeps answering other commands meanwhile, and
+    the save goes through once the lock is free. The lock is the one the Plugin
+    SDK's file backend takes for a write (SE-2282)."""
     a1 = cluster.a1
     cluster.paste(a1, "Held")
-    lock_path = NODES[0].storage / "Players" / f"{CLIENT_A.steam_id}.xml.lock"
+    lock_path = rig.SHARED / ".storage-local.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     held_s = 3.0
     with open(lock_path, "a+b") as lock:
-        fcntl.lockf(lock, fcntl.LOCK_EX, 1, 0)
-        released = threading.Timer(held_s, fcntl.lockf, (lock, fcntl.LOCK_UN, 1, 0))
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        released = threading.Timer(held_s, fcntl.flock, (lock, fcntl.LOCK_UN))
         released.start()
         try:
             before = a1.mark()

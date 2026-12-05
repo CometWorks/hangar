@@ -44,12 +44,13 @@ Magnetar stores configuration through the Plugin SDK config system.
 An empty `StorageRoot` keeps the declared default in configuration and resolves to
 `Space Engineers user data/Hangar` on a standalone server.
 
-In a cluster, Hangar ignores `StorageRoot` and uses
-`PluginStorage.GetSharedDirectory` automatically. Grid blobs and per-player entry
+In a cluster, Hangar ignores `StorageRoot` and uses the Plugin SDK's shared store
+(`PluginStorage.GetSharedStore`) automatically. Grid blobs and per-player entry
 indexes/cooldowns live there; operational changes never rewrite the canonical
-Plugin SDK configuration on individual nodes. Per-player file locks coordinate
-slot limits, cooldowns and consumption across nodes. Broadcasts are not used as
-the source of truth because starting nodes would miss earlier messages.
+Plugin SDK configuration on individual nodes. A player's record is replaced with
+compare-and-set on the version it was read at, which coordinates slot limits,
+cooldowns and consumption across nodes without lock files. Broadcasts are not
+used as the source of truth because starting nodes would miss earlier messages.
 
 `AdminSafeZonesOnly` keeps saving and loading inside admin safe zones, the ones an admin
 or the world made rather than a safe zone block, such as a world's trade stations. An
@@ -86,10 +87,15 @@ majority ownership and `AdminSafeZonesOnly` don't apply and the cooldown doesn't
 slot limit and an entry's block and PCU limits do. The result says whether it was stored,
 whether the player has no free slot, and any other reason.
 
-The cluster launcher must set `CLUSTER_SHARED_ROOT`. For several Host machines,
-that path must be the same shared filesystem on every Host and support advisory
-file locks and atomic rename. Quasar currently provides the path automatically
-for a single Host; its multi-Host setup does not provision a shared mount.
+The cluster provides the storage. With the cluster's storage service
+(`CLUSTER_STORAGE`) the nodes of every Host machine reach the same data over the
+network, each call is one round trip to the main Host, and nothing blocks when a
+Host's link is down: the command answers that the storage is not reachable and
+leaves the grid where it is. Without the service the launcher must set
+`CLUSTER_SHARED_ROOT`, a directory all nodes see, which works on one Host.
+The files are the same in both cases (`Players/<steam id>.xml`,
+`GridBlobs/<steam id>/<guid>.sbc`), so a cluster can change from one to the other
+without converting anything. This needs a Magnetar with Plugin SDK contract 1.2.
 Hangar refuses to start in a cluster when legacy config entries or cooldowns
 are present. This version does not migrate them. Keep the original standalone
 config and grid blobs intact; start with an empty cluster Hangar or migrate the
@@ -151,7 +157,8 @@ moves and connects things the clients can't, so the tests need no restart for ea
 config.
 
 The cluster tests run two Magnetar servers with `CLUSTER_NODE_ID` and one
-`CLUSTER_SHARED_ROOT`, which is what puts Hangar into its cluster storage mode. There is
+`CLUSTER_SHARED_ROOT`, which is what puts Hangar into its cluster storage mode (the
+Plugin SDK's file backend of the shared store, since no storage service runs). There is
 no gateway or World Authority, and player A is on both nodes at once from two clients.
 
 ### Running
