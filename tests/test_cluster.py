@@ -285,13 +285,13 @@ def send(player: Player, text: str) -> set:
 
 
 def reply(player: Player, before: set, timeout: float = 30) -> str:
+    """The first Hangar reply since before that isn't the refusal of a second command"""
     return wait_until(
         lambda: next(
             (
                 t
                 for s, t in player.chat_since(before)
-                if t.startswith(("Saved", "Hangar", "The grid"))
-                and "still busy" not in t
+                if s in ("hangar", "Hangar") and "still busy" not in t
             ),
             None,
         ),
@@ -348,8 +348,9 @@ def test_failed_saves_do_not_start_the_cooldown(cluster):
     assert saved_id(a1.hangar("save Retry"))
     assert cluster.grid(a1, "Retry") == 0
     assert cooldown_started(cluster)
-    cluster.paste(a1, "Second")
-    assert a1.hangar("save Second") == "Save cooldown active for 60 more minutes."
+    # Not "Second": the next test pastes that name and counts it
+    cluster.paste(a1, "Later")
+    assert a1.hangar("save Later") == "Save cooldown active for 60 more minutes."
 
 
 def test_command_during_a_running_one_is_refused(cluster):
