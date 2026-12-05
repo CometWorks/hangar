@@ -281,12 +281,13 @@ def send(player: Player, text: str) -> set:
 
 
 def reply(player: Player, before: set, timeout: float = 30) -> str:
+    """The first Hangar reply since before that isn't the refusal of a second command"""
     return wait_until(
         lambda: next(
             (
                 t
                 for s, t in player.chat_since(before)
-                if t.startswith(("Saved", "Hangar")) and "still busy" not in t
+                if s in ("hangar", "Hangar") and "still busy" not in t
             ),
             None,
         ),
