@@ -185,6 +185,7 @@ public class Plugin : IPlugin, ICommonPlugin
         PatchHelpers.PatchUpdates();
         GridSpheres.Update(Tick, HangarStorage.PluginId);
         StoresInFlight.Update(Tick, HangarStorage.PluginId);
+        Storage?.PumpRetries();
     }
 
     private void ConfigChanged(object sender, PropertyChangedEventArgs e)

@@ -197,6 +197,8 @@ def test_store_hook_leaves_the_game_thread_free(cluster):
     assert store_result(a1) == "stored=True|full=False|error=", a1.probe("storelast")
     assert cluster.grid(a1, "Yard") == 0
     assert a1.entries() == ["Yard"]
+    # The save's own claim on the entry was given back once the grid had left
+    assert "<HangarClaim>" not in cluster.state.read_text(encoding="utf-8")
 
 
 def test_failed_store_keeps_the_ship(cluster):
@@ -249,7 +251,8 @@ def claim(state, entry_id: str, minutes_ago: float) -> None:
 def test_claimed_entry_loads_nowhere_else(cluster):
     """An entry another node's load has claimed is out of the list and can't
     be loaded or removed here, so a grid can't come back twice (SE-2279). A
-    claim older than 30 minutes is from a load that died and no longer counts."""
+    claim older than 24 hours is from a load that died and no longer counts;
+    an admin gives one back sooner with !hangar release."""
     a1, a2 = cluster.a1, cluster.a2
     cluster.paste(a1, "Claimed")
     saved_id(a1.hangar("save Claimed"))
@@ -261,7 +264,19 @@ def test_claimed_entry_loads_nowhere_else(cluster):
     assert a2.hangar("remove Claimed") == "Your hangar is empty."
     assert cluster.grid(a2, "Claimed") == 0
 
-    claim(cluster.state, entry_id, minutes_ago=31)
+    claim(cluster.state, entry_id, minutes_ago=23 * 60)
+    assert a2.hangar("list") == "Your hangar is empty."
+    assert (
+        a2.hangar(f"release {CLIENT_A.steam_id} {entry_id[:8]}")
+        == f"Released 1 claim(s) on {entry_id} of {CLIENT_A.steam_id}."
+    )
+    assert a2.entries() == ["Claimed"]
+    assert (
+        a2.hangar(f"release {CLIENT_A.steam_id} {entry_id}")
+        == f"Entry {entry_id} of {CLIENT_A.steam_id} has no claim."
+    )
+
+    claim(cluster.state, entry_id, minutes_ago=24 * 60 + 1)
     assert a2.entries() == ["Claimed"]
     assert a2.hangar("load Claimed") == "Loaded Claimed from hangar."
     assert cluster.grid(a2, "Claimed") == 1

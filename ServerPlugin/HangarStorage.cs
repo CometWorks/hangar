@@ -70,7 +70,7 @@ public sealed class HangarStorage
     /// runs on a worker. A plain server's store is the plugin config, which only the game thread
     /// touches, so the work runs in place and answers at once.
     /// </summary>
-    private void Run<T>(Func<Task<T>> work, Action<T, Exception> then)
+    private void Run<T>(Func<Task<T>> work, Action<T, Exception> then, bool inPlace = false)
     {
         Task<T> task;
         if (store.Local)
@@ -87,6 +87,10 @@ public sealed class HangarStorage
         else
             task = Task.Run(work);
 
+        // A console caller takes replies only while its command runs, so it waits
+        if (inPlace)
+            ((IAsyncResult)task).AsyncWaitHandle.WaitOne();
+
         if (task.IsCompleted)
             Deliver(task, then);
         else
@@ -94,6 +98,104 @@ public sealed class HangarStorage
                 MyAPIGateway.Utilities.InvokeOnGameThread(() => Deliver(done, then))
             );
     }
+
+    // Store work that must land: a forget after a spawn, a save's confirm or take back. Game thread.
+    private readonly List<(string What, Func<Task<bool>> Work, int Tries, Action Tried)> retries =
+        new();
+    private bool retrying;
+    private DateTime nextRetryUtc;
+
+    /// <summary>
+    /// Runs the work now, and again every <see cref="RetrySeconds"/> until it succeeds. tried is called
+    /// once, on the game thread, after the first attempt, whatever came of it.
+    /// </summary>
+    private void Retry(string what, Func<Task<bool>> work, Action tried = null)
+    {
+        retries.Insert(0, (what, work, 0, tried));
+        nextRetryUtc = DateTime.MinValue;
+        PumpRetries();
+    }
+
+    private const int RetrySeconds = 10;
+
+    /// <summary>Plugin update, game thread: one retry at a time, on a worker.</summary>
+    public void PumpRetries()
+    {
+        if (retrying || retries.Count == 0 || DateTime.UtcNow < nextRetryUtc)
+            return;
+        var (what, work, tries, tried) = retries[0];
+        retries.RemoveAt(0);
+        retrying = true;
+        Run(
+            work,
+            (_, failure) =>
+            {
+                retrying = false;
+                if (failure == null)
+                {
+                    if (tries > 0)
+                        plugin.Log.Info($"Hangar: {what} landed after {tries} retries");
+                }
+                else
+                {
+                    plugin.Log.Warning(
+                        $"Hangar: {what} failed, retrying in {RetrySeconds} s ({retries.Count + 1} pending): {failure.Message}"
+                    );
+                    retries.Add((what, work, tries + 1, null));
+                    nextRetryUtc = DateTime.UtcNow.AddSeconds(RetrySeconds);
+                }
+                tried?.Invoke();
+                PumpRetries();
+            }
+        );
+    }
+
+    /// <summary>Store work still waiting to land, for the status command</summary>
+    public int PendingRetries => retries.Count + (retrying ? 1 : 0);
+
+    /// <summary>
+    /// Admin: gives back every claim on the player's entry, so it shows and loads again. For a claim
+    /// whose load or save died, before its expiry. Only when the grid is not in the world.
+    /// </summary>
+    public void ReleaseClaims(
+        ulong steamId,
+        string entryIdPrefix,
+        Action<string> reply,
+        bool inPlace = false
+    ) =>
+        Run(
+            async () =>
+            {
+                for (var attempt = 0; attempt < Attempts; attempt++)
+                {
+                    var state = await store.ReadPlayer(steamId);
+                    var ids = state
+                        .Entries.Where(entry =>
+                            entry.Id.StartsWith(entryIdPrefix, StringComparison.OrdinalIgnoreCase)
+                        )
+                        .Select(entry => entry.Id)
+                        .ToList();
+                    if (ids.Count != 1)
+                        return ids.Count == 0
+                            ? $"No entry {entryIdPrefix} of {steamId}."
+                            : $"{ids.Count} entries start with {entryIdPrefix}, give more of the id.";
+                    var released = state.Claims.RemoveAll(claim => claim.EntryId == ids[0]);
+                    if (released == 0)
+                        return $"Entry {ids[0]} of {steamId} has no claim.";
+                    if (await store.ReplacePlayer(steamId, state))
+                    {
+                        plugin.Log.Warning(
+                            $"Hangar: claim on {ids[0]} of {steamId} released by an admin"
+                        );
+                        return $"Released {released} claim(s) on {ids[0]} of {steamId}.";
+                    }
+                }
+                return "Hangar is busy, try again in a moment.";
+            },
+            (text, failure) =>
+                reply(failure == null ? text : "Hangar storage failed: " + failure.Message),
+            inPlace
+        );
 
     private static void Deliver<T>(Task<T> task, Action<T, Exception> then)
     {
@@ -167,8 +269,10 @@ public sealed class HangarStorage
     }
 
     /// <summary>The number of stored entries and of cooldowns, for the status command</summary>
-    public void Counts(Action<(int Entries, int Cooldowns), Exception> done) =>
-        Run(() => store.Counts(), done);
+    public void Counts(
+        Action<(int Entries, int Cooldowns), Exception> done,
+        bool inPlace = false
+    ) => Run(() => store.Counts(), done, inPlace);
 
     // A save taken on the game thread: the grids' object builders and their entry, for the store
     private sealed class Snapshot
@@ -177,6 +281,9 @@ public sealed class HangarStorage
         public List<MyCubeGrid> Grids;
         public MyObjectBuilder_Definitions Definitions;
         public HangarEntry Entry;
+
+        // The save's claim on its own entry, given back once the grids have left the world
+        public string Token = Guid.NewGuid().ToString("N");
     }
 
     /// <summary>
@@ -248,7 +355,16 @@ public sealed class HangarStorage
                         {
                             if (removes)
                                 StoresInFlight.Release(snapshot.Grids);
-                            Finish(steamId, reply, stored?.Error ?? saved, storeFailure);
+                            if (storeFailure != null)
+                                Settle(snapshot, kept: true);
+                            if (stored?.Error == null && storeFailure == null)
+                                Settle(
+                                    snapshot,
+                                    kept: false,
+                                    () => Finish(steamId, reply, saved, null)
+                                );
+                            else
+                                Finish(steamId, reply, stored?.Error ?? saved, storeFailure);
                             return;
                         }
                         Land(
@@ -403,7 +519,9 @@ public sealed class HangarStorage
     /// <summary>
     /// The store side of a save: the blob, then the entry added to the player's record over the
     /// version it read, with the slot check and, for a player's own save, the cooldown. The blob
-    /// goes again when the entry can't be added.
+    /// goes again when the entry can't be added. The entry is claimed by the save, so no load sees
+    /// it while the grids are still in the world: <see cref="Confirm"/> gives the claim back once
+    /// they left, <see cref="Unstore"/> takes the entry out when they stay.
     /// </summary>
     private async Task<Stored> Store(Snapshot snapshot, bool playerRules)
     {
@@ -426,6 +544,14 @@ public sealed class HangarStorage
             }
 
             state.Entries.Add(entry);
+            state.Claims.Add(
+                new HangarClaim
+                {
+                    EntryId = entry.Id,
+                    Token = snapshot.Token,
+                    Utc = DateTimeOffset.UtcNow.ToString("O"),
+                }
+            );
             if (playerRules)
                 state.LastSaveUtc = entry.SavedUtc;
             if (await store.ReplacePlayer(steamId, state))
@@ -471,13 +597,33 @@ public sealed class HangarStorage
             return false;
         StoresInFlight.Release(grids);
 
-        var stored = Store(snapshot, playerRules: false).GetAwaiter().GetResult();
+        Stored stored;
+        try
+        {
+            stored = Store(snapshot, playerRules: false).GetAwaiter().GetResult();
+        }
+        catch
+        {
+            Settle(snapshot, kept: true);
+            throw;
+        }
         full = stored.Full;
         error = stored.Error;
         if (error != null)
             return false;
 
         Close(grids);
+        try
+        {
+            Confirm(snapshot).GetAwaiter().GetResult();
+        }
+        catch (Exception exception)
+        {
+            plugin.Log.Warning(
+                $"Hangar: confirm of entry {snapshot.Entry.Id} failed: {exception.Message}"
+            );
+            Settle(snapshot, kept: false);
+        }
         return true;
     }
 
@@ -514,7 +660,10 @@ public sealed class HangarStorage
                 {
                     StoresInFlight.Release(snapshot.Grids);
                     if (failure != null)
+                    {
                         plugin.Log.Error(failure, "Hangar storage failed");
+                        Settle(snapshot, kept: true);
+                    }
                     done(false, stored?.Full ?? false, failure?.Message ?? stored.Error);
                     return;
                 }
@@ -534,25 +683,41 @@ public sealed class HangarStorage
             closed =>
             {
                 if (!closed)
-                {
                     plugin.Log.Info(
                         $"Hangar: '{snapshot.Entry.GridName}' of {snapshot.SteamId} moved or changed during its store, taking the entry back"
                     );
-                    Run(
-                        () => Unstore(snapshot),
-                        (_, failure) =>
-                        {
-                            if (failure != null)
-                                plugin.Log.Error(
-                                    failure,
-                                    $"Hangar: entry {snapshot.Entry.Id} of {snapshot.SteamId} stays, its grid too"
-                                );
-                        }
-                    );
-                }
-                landed(closed);
+                Settle(snapshot, kept: !closed, () => landed(closed));
             }
         );
+    }
+
+    /// <summary>
+    /// Ends a save's claim on its entry: the grids left the world, so the entry shows
+    /// (<see cref="Confirm"/>), or they stayed, so it goes (<see cref="Unstore"/>). A store that threw
+    /// may have written the entry or not; it goes too, if it is there. Retried until it lands
+    /// (<see cref="Retry"/>): meanwhile the claim hides the entry, and only a node stop before it lands
+    /// leaves the claim to expire.
+    /// </summary>
+    private void Settle(Snapshot snapshot, bool kept, Action tried = null) =>
+        Retry(
+            $"{(kept ? "take back" : "confirm")} entry {snapshot.Entry.Id} of {snapshot.SteamId}",
+            kept ? () => Unstore(snapshot) : () => Confirm(snapshot),
+            tried
+        );
+
+    // Gives a save's claim back: its entry shows
+    private async Task<bool> Confirm(Snapshot snapshot)
+    {
+        for (var attempt = 0; attempt < Attempts; attempt++)
+        {
+            var state = await store.ReadPlayer(snapshot.SteamId);
+            Prune(state);
+            if (state.Claims.RemoveAll(claim => claim.Token == snapshot.Token) == 0)
+                return true;
+            if (await store.ReplacePlayer(snapshot.SteamId, state))
+                return true;
+        }
+        throw new IOException("the record kept changing");
     }
 
     // Removes a stored entry and its blob again
@@ -562,6 +727,7 @@ public sealed class HangarStorage
         {
             var state = await store.ReadPlayer(snapshot.SteamId);
             Prune(state);
+            state.Claims.RemoveAll(claim => claim.Token == snapshot.Token);
             if (state.Entries.RemoveAll(entry => entry.Id == snapshot.Entry.Id) == 0)
                 break;
             if (await store.ReplacePlayer(snapshot.SteamId, state))
@@ -670,20 +836,13 @@ public sealed class HangarStorage
                     moved > 0
                         ? $"Loaded {entry.GridName} from hangar, {moved:0} m from where it was saved as that spot is taken."
                         : $"Loaded {entry.GridName} from hangar.";
-                Run(
-                    () => Forget(steamId, entry, fetched.Token),
-                    (_, forgetFailure) =>
-                    {
-                        // The grid is out and the claim keeps the entry from loading again until
-                        // it expires: tell the player it loaded, and the log why it's still listed
-                        if (forgetFailure != null)
-                            plugin.Log.Error(
-                                forgetFailure,
-                                $"Hangar loaded {entry.Id} for {steamId} but could not remove its entry"
-                            );
-                        Finish(steamId, reply, text, null);
-                    }
+                // The grid is out and the claim keeps the entry from loading again: the forget is
+                // retried until it lands
+                Retry(
+                    $"forget loaded entry {entry.Id} of {steamId}",
+                    () => Forget(steamId, entry, fetched.Token)
                 );
+                Finish(steamId, reply, text, null);
             }
         );
     }

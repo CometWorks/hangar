@@ -246,7 +246,9 @@ public abstract class HangarCommandModule : CommandModule
             return new[] { error };
 
         var config = plugin.PluginConfig;
-        var reply = LinesReplier();
+        var console = Context.Caller.IsConsole;
+        var lines = new List<string>();
+        var reply = console ? lines.AddRange : LinesReplier();
         plugin.Storage.Counts(
             (counts, failure) =>
             {
@@ -269,11 +271,32 @@ public abstract class HangarCommandModule : CommandModule
                         $"block_vanilla_grid_storage: {config.BlockVanillaGridStorage}",
                         $"block_vanilla_hangar_commands: {config.BlockVanillaHangarCommands}",
                         $"blocked_hangar_roots: {string.Join(", ", config.BlockedHangarCommandRoots)}",
+                        $"pending_store_retries: {plugin.Storage.PendingRetries}",
                     }
                 );
-            }
+            },
+            console
         );
-        return Array.Empty<string>();
+        return console ? lines : Array.Empty<string>();
+    }
+
+    // Admin: a claim whose load or save died hides its entry for a day; this gives it back now
+    protected string ReleaseClaim(string steamIdText, string entryId)
+    {
+        if (!TryGetPlugin(out var plugin, out var error))
+            return error;
+        if (!ulong.TryParse(steamIdText, out var steamId) || string.IsNullOrWhiteSpace(entryId))
+            return "Usage: !hangar release <player Steam id> <entry id or its start>";
+
+        string text = null;
+        var console = Context.Caller.IsConsole;
+        plugin.Storage.ReleaseClaims(
+            steamId,
+            entryId.Trim(),
+            console ? (Action<string>)(t => text = t) : Replier(),
+            console
+        );
+        return text;
     }
 
     protected string EnablePlugin()
@@ -401,6 +424,13 @@ public sealed class HangarCommands : HangarCommandModule
     [Command("status", "Shows Hangar runtime state")]
     [Permission(MyPromoteLevel.Admin)]
     public IEnumerable<string> Status() => StatusLines();
+
+    [Command(
+        "release",
+        "Gives back the claim on a player's entry, so it loads again. Only when its grid is not in the world"
+    )]
+    [Permission(MyPromoteLevel.Admin)]
+    public string Release(string steamId, string entryId) => ReleaseClaim(steamId, entryId);
 
     [Command("enable", "Enables Hangar")]
     [Permission(MyPromoteLevel.Admin)]

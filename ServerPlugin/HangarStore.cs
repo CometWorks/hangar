@@ -35,7 +35,14 @@ public sealed class HangarPlayerState
 /// </summary>
 public sealed class HangarClaim
 {
-    public static readonly TimeSpan Expiry = TimeSpan.FromMinutes(30);
+    /// <summary>
+    /// How long a claim hides its entry. A load claims the entry until the grid is spawned and the
+    /// entry removed; a save claims its new entry until the grid has left the world. A claim whose
+    /// holder died (a node stop, storage gone for good) shows the entry again after this, so a day:
+    /// a dead load hides an entry for a day, where a short expiry risks a second copy after a
+    /// takeover. `!hangar release` gives one back by hand.
+    /// </summary>
+    public static readonly TimeSpan Expiry = TimeSpan.FromHours(24);
 
     public string EntryId { get; set; }
     public string Token { get; set; }
