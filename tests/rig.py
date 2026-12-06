@@ -116,7 +116,13 @@ SLOT = _claim_slot()
 def _alive(pid_file: Path, marker: str) -> int | None:
     try:
         pid = int(pid_file.read_text().strip())
-        cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
+        proc = Path(f"/proc/{pid}/cmdline")
+        # A live process reads as an empty command line for a moment while it
+        # execs, as the start wrapper does twice; so does a zombie, for good
+        for _ in range(5):
+            if cmdline := proc.read_bytes():
+                break
+            time.sleep(0.05)
     except (OSError, ValueError):
         return None
     return pid if marker.encode() in cmdline else None
