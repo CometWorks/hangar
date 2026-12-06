@@ -182,19 +182,27 @@ def test_store_hook_leaves_the_game_thread_free(cluster):
     then it leaves the world (SE-2286)"""
     a1 = cluster.a1
     cluster.paste(a1, "Yard")
-    held_s = 3.0
+    # Long enough for the probe calls sent in it, each of which takes QUIET_S plus
+    # a round trip to answer, and shorter than the 5 s the store waits for the lock
+    held_s = 4.5
     with Held(held_s):
         start = time.monotonic()
         assert store_async(a1, "Yard") == "running"
         answered_s = time.monotonic() - start
-        assert cluster.grid(a1, "Yard") == 1
         again = a1.probe("storeasync", '"Yard"', CLIENT_A.steam_id, *SITE)
         assert "already being stored" in again, again
+        assert cluster.grid(a1, "Yard") == 1
     print(
         f"store hook answered in {answered_s:.2f} s while the lock was held {held_s} s"
     )
     assert answered_s < held_s - 0.5, answered_s
-    assert store_result(a1) == "stored=True|full=False|error=", a1.probe("storelast")
+    # The refused second request left its own result first
+    wait_until(
+        lambda: a1.probe("storelast")
+        == "Probe storelast: stored=True|full=False|error=",
+        30,
+        "the store's result",
+    )
     assert cluster.grid(a1, "Yard") == 0
     assert a1.entries() == ["Yard"]
     # The save's own claim on the entry was given back once the grid had left
