@@ -28,6 +28,18 @@ def test_save_by_name_stores_the_grid_and_removes_it(game):
     )
 
 
+def test_read_blob_gives_the_stored_file(game):
+    a = game.a
+    game.paste("Read blob")
+    saved_id(a.hangar("save Read blob"))
+
+    [blob] = game.blobs(a)
+    key = f"GridBlobs/{blob.parent.name}/{blob.name}"
+    assert a.probe(f"readblob {key}") == f"Probe readblob: {blob.stat().st_size}"
+    gone = f"GridBlobs/{blob.parent.name}/{'0' * 32}.sbc"
+    assert a.probe(f"readblob {gone}") == "Probe readblob: missing"
+
+
 def test_load_brings_back_blocks_owner_and_inventory(game):
     a = game.a
     game.paste("Cargo ship")

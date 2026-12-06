@@ -511,6 +511,18 @@ public sealed class ProbeCommands : CommandModule
         return "Probe storeasync: " + lastStore;
     }
 
+    // As Octahedron's Hangar wealth does: an entry's blob by its BlobPath, wherever the store is (SE-2399)
+    [Command("readblob", "Calls HangarStorage.ReadBlob: the blob's size in bytes, or missing.")]
+    [Permission(MyPromoteLevel.Admin)]
+    public string ReadBlob(string blobPath)
+    {
+        var read = (System.Threading.Tasks.Task<byte[]>)
+            Storage.GetType().GetMethod("ReadBlob").Invoke(Storage, new object[] { blobPath });
+        if (!read.Wait(TimeSpan.FromSeconds(20)))
+            return "Probe readblob: no answer";
+        return "Probe readblob: " + (read.Result?.Length.ToString() ?? "missing");
+    }
+
     [Command("storelast", "The result of the last storeasync, or running.")]
     [Permission(MyPromoteLevel.Admin)]
     public string StoreLast() => "Probe storelast: " + lastStore;

@@ -99,6 +99,16 @@ def test_entry_saved_on_one_node_loads_on_the_other(cluster):
     assert list((NODES[0].storage / "GridBlobs").rglob("*.sbc")) == []
 
 
+def test_read_blob_on_the_other_node(cluster):
+    a1, a2 = cluster.a1, cluster.a2
+    cluster.paste(a1, "Read blob")
+    saved_id(a1.hangar("save Read blob"))
+
+    [blob] = (NODES[0].storage / "GridBlobs").rglob("*.sbc")
+    key = f"GridBlobs/{blob.parent.name}/{blob.name}"
+    assert a2.probe(f"readblob {key}") == f"Probe readblob: {blob.stat().st_size}"
+
+
 def test_storage_wait_leaves_the_game_thread_free(cluster):
     """A save that waits on the shared storage doesn't hold up the game thread
     (SE-2279). Another process holds the player's lock file for a while, as a

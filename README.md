@@ -86,6 +86,12 @@ majority ownership and `AdminSafeZonesOnly` don't apply and the cooldown doesn't
 slot limit and an entry's block and PCU limits do. The result says whether it was stored,
 whether the player has no free slot, and any other reason.
 
+A plugin that reads the stored ships, as a wealth count does, lists a player's entries with
+`Plugin.Instance.Storage.ListPlayerEntries` and reads an entry's grids with
+`Storage.ReadBlob(entry.BlobPath)`, which gives the bytes of the `.sbc` file, or null when it is
+gone. `ReadBlob` works wherever the storage is. The blobs are files under `StorageRoot` only on a
+server or cluster without the storage service.
+
 The cluster provides the storage. On one Host the launcher sets
 `CLUSTER_SHARED_ROOT`, a directory all nodes see, which must support advisory
 file locks and atomic rename; Quasar provides it automatically. A cluster on
