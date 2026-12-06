@@ -309,6 +309,14 @@ public sealed class HangarStorage
         );
     }
 
+    /// <summary>
+    /// An entry's grids as the bytes of its .sbc file, by the entry's BlobPath; null when the blob
+    /// is gone. For other plugins, which reach it by reflection: the blobs are files under
+    /// <see cref="StorageRoot"/> only without a storage service. Any thread; the task ends on a
+    /// worker and faults when the storage can't be reached.
+    /// </summary>
+    public Task<byte[]> ReadBlob(string blobPath) => Task.Run(() => store.GetBlob(blobPath));
+
     /// <summary>The number of stored entries and of cooldowns, for the status command</summary>
     public void Counts(
         Action<(int Entries, int Cooldowns), Exception> done,
