@@ -56,4 +56,22 @@ public static class HangarHooks
         else
             storage.StoreFor(steamId, ownerName, grids, zoneAt, done);
     }
+
+    // StoreAsync for grids the server moves out of the way, not the player: the entry may take a
+    // slot past MaxEntriesPerPlayer, so it is never full. The player can't save again until they
+    // are under the limit. An entry's block and PCU limits still apply.
+    public static void StoreOverLimitAsync(
+        ulong steamId,
+        string ownerName,
+        IReadOnlyList<MyCubeGrid> grids,
+        Vector3D zoneAt,
+        Action<bool, bool, string> done
+    )
+    {
+        var storage = Plugin.Instance?.Storage;
+        if (storage == null)
+            done(false, false, "Hangar is not loaded.");
+        else
+            storage.StoreFor(steamId, ownerName, grids, zoneAt, done, overLimit: true);
+    }
 }

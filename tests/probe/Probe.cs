@@ -523,7 +523,31 @@ public sealed class ProbeCommands : CommandModule
         return "Probe readblob: " + (read.Result?.Length.ToString() ?? "missing");
     }
 
-    [Command("storelast", "The result of the last storeasync, or running.")]
+    // As Octahedron's bridge moves do: past the slot limit (SE-2486); storelast gives the result
+    [Command(
+        "storeover",
+        "Calls HangarHooks.StoreOverLimitAsync on a grid, for a player, with this point for the zone."
+    )]
+    [Permission(MyPromoteLevel.Admin)]
+    public string StoreOver(string name, ulong steamId, double x, double y, double z)
+    {
+        var grid = Named(name).First();
+        var grids = MyCubeGridGroups
+            .Static.Mechanical.GetGroup(grid)
+            .Nodes.Select(n => n.NodeData)
+            .ToList();
+        lastStore = "running";
+        Action<bool, bool, string> done = (stored, full, error) =>
+            lastStore = $"stored={stored}|full={full}|error={error}";
+        Plugin
+            .GetType()
+            .Assembly.GetType("ServerPlugin.HangarHooks")
+            .GetMethod("StoreOverLimitAsync")
+            .Invoke(null, new object[] { steamId, "Stored", grids, new Vector3D(x, y, z), done });
+        return "Probe storeover: " + lastStore;
+    }
+
+    [Command("storelast", "The result of the last storeasync or storeover, or running.")]
     [Permission(MyPromoteLevel.Admin)]
     public string StoreLast() => "Probe storelast: " + lastStore;
 

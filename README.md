@@ -84,7 +84,10 @@ player's Steam id and name, the grids and a point: the entry records the admin s
 that point. The grids leave the world whatever `RemoveOriginalOnSave` says. The save cooldown,
 majority ownership and `AdminSafeZonesOnly` don't apply and the cooldown doesn't start, but the
 slot limit and an entry's block and PCU limits do. The result says whether it was stored,
-whether the player has no free slot, and any other reason.
+whether the player has no free slot, and any other reason. `HangarHooks.StoreAsync` does the
+same without blocking the game thread, and `HangarHooks.StoreOverLimitAsync` also takes a slot
+past the limit, for grids the server moves out of the way: the player can't save again until
+they are back under it.
 
 A plugin that reads the stored ships, as a wealth count does, lists a player's entries with
 `Plugin.Instance.Storage.ListPlayerEntries` and reads an entry's grids with
