@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 
 import world
-from conftest import saved_id
+from conftest import saved_id, wait_until
 
 MAJORITY = "You must own the majority of functional blocks on the main grid."
 
@@ -67,6 +67,30 @@ def test_slot_limit(game):
     assert saved_id(b.hangar("save B slot"))
     assert a.hangar("load 1") == "Loaded Slot 1 from hangar."
     assert saved_id(a.hangar("save Slot 3"))
+
+
+def test_server_store_goes_past_the_slot_limit(game):
+    """A grid the server moves out of the way takes a slot past the limit (SE-2486)"""
+    a = game.a
+    game.configure(MaxEntriesPerPlayer=1)
+    for name in ("Over 1", "Over 2"):
+        game.paste(name, offset=(0.0, 0.0, -30.0 - 15.0 * int(name[-1])))
+    saved_id(a.hangar("save Over 1"))
+    assert a.hangar("save Over 2") == "Hangar is full. Limit: 1."
+    assert game.grid("Over 2")["count"] == 1
+
+    a.probe("storeover", '"Over 2"', a.steam_id, *game.at())
+    result = wait_until(
+        lambda: (r := a.probe("storelast").removeprefix("Probe storelast: "))
+        != "running"
+        and r,
+        30,
+        "the store's result",
+    )
+    assert result == "stored=True|full=False|error=", result
+    assert game.grid("Over 2")["count"] == 0
+    listed = a.hangar("list")
+    assert "Over 1" in listed and "Over 2" in listed, listed
 
 
 def test_block_limit(game):

@@ -578,7 +578,7 @@ public sealed class HangarStorage
     /// it while the grids are still in the world: <see cref="Confirm"/> gives the claim back once
     /// they left, <see cref="Unstore"/> takes the entry out when they stay.
     /// </summary>
-    private async Task<Stored> Store(Snapshot snapshot, bool playerRules)
+    private async Task<Stored> Store(Snapshot snapshot, bool playerRules, bool overLimit = false)
     {
         var steamId = snapshot.SteamId;
         var entry = snapshot.Entry;
@@ -591,7 +591,7 @@ public sealed class HangarStorage
             var state = await store.ReadPlayer(steamId);
             Prune(state);
             string error = null;
-            var full = Full(state, steamId, out error);
+            var full = !overLimit && Full(state, steamId, out error);
             if (full || playerRules && !CheckCooldown(state, out error))
             {
                 await store.DeleteBlob(entry.BlobPath);
@@ -682,14 +682,16 @@ public sealed class HangarStorage
 
     /// <summary>
     /// <see cref="TryStoreFor"/> with the store on a worker in a cluster: done gets stored, full and
-    /// the error on the game thread, and the grids leave the world just before that.
+    /// the error on the game thread, and the grids leave the world just before that. With overLimit
+    /// the entry may take a slot past MaxEntriesPerPlayer.
     /// </summary>
     public void StoreFor(
         ulong steamId,
         string ownerName,
         IReadOnlyList<MyCubeGrid> grids,
         Vector3D zoneAt,
-        Action<bool, bool, string> done
+        Action<bool, bool, string> done,
+        bool overLimit = false
     )
     {
         if (!Config.Enabled)
@@ -706,7 +708,7 @@ public sealed class HangarStorage
         }
 
         Run(
-            () => Store(snapshot, playerRules: false),
+            () => Store(snapshot, playerRules: false, overLimit),
             (stored, failure) =>
             {
                 if (failure != null || stored.Error != null)
