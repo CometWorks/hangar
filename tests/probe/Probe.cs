@@ -574,6 +574,28 @@ public sealed class ProbeCommands : CommandModule
         return "Probe handover: " + step;
     }
 
+    private static readonly HashSet<long> frozen = new HashSet<long>();
+
+    // SE-2466: the cluster's frozen mark of a handover or a drain, set the way ClusterRuntime publishes
+    // it: these nodes have no cluster plugin
+    [Command(
+        "freeze",
+        "Marks the grids of this name frozen for a handover, or clears every mark: on or off."
+    )]
+    [Permission(MyPromoteLevel.Admin)]
+    public string Freeze(string step, string name = "")
+    {
+        if (step == "on")
+            frozen.UnionWith(Named(name).Select(g => g.EntityId));
+        else
+            frozen.Clear();
+        AppDomain.CurrentDomain.SetData(
+            "CometWorks.Cluster.IsFrozen",
+            frozen.Count == 0 ? null : (Func<long, bool>)frozen.Contains
+        );
+        return "Probe freeze: " + step;
+    }
+
     [Command("grind", "Removes one block of the biggest grid of this name.")]
     [Permission(MyPromoteLevel.Admin)]
     public string Grind(string name)
