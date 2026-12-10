@@ -277,6 +277,50 @@ def test_store_waits_for_a_handover(cluster, outcome):
         assert list((NODES[0].storage / "GridBlobs").rglob("*.sbc")) == []
 
 
+@pytest.fixture
+def frozen(cluster):
+    """The cluster's frozen mark, cleared after the test"""
+    yield lambda name: cluster.a1.probe("freeze", "on", f'"{name}"')
+    assert cluster.a1.probe("freeze", "off") == "Probe freeze: off"
+
+
+def test_frozen_grid_is_not_stored(cluster, frozen):
+    """A grid frozen for a handover (SE-2466): the tee already carries it to the
+    target node, so a save that took it out of the world here would leave it in
+    the Hangar and in the world. The save and the store hook are refused, the
+    grid stays, and once the mark is gone the save goes through"""
+    a1 = cluster.a1
+    cluster.paste(a1, "Frozen")
+    assert frozen("Frozen") == "Probe freeze: on"
+    refused = a1.hangar("save Frozen")
+    assert (
+        refused == "That grid is moving between servers, try again in a moment."
+    ), refused
+    assert store_async(a1, "Frozen").startswith("stored=False"), "store hook accepted"
+    assert cluster.grid(a1, "Frozen") == 1
+    assert a1.entries() == []
+    assert a1.probe("freeze", "off") == "Probe freeze: off"
+    assert saved_id(a1.hangar("save Frozen"))
+    assert cluster.grid(a1, "Frozen") == 0
+    assert a1.entries() == ["Frozen"]
+
+
+def test_grid_frozen_during_store_stays(cluster, frozen):
+    """A freeze that comes while the store runs, with no handover hook call, as
+    a drain freezes: the store lands on a frozen grid, which stays in the world,
+    and its entry goes again (SE-2466)"""
+    a1 = cluster.a1
+    cluster.paste(a1, "Drained")
+    with Held(2.0):
+        assert store_async(a1, "Drained") == "running"
+        assert frozen("Drained") == "Probe freeze: on"
+    result = store_result(a1)
+    assert result.startswith("stored=False") and "moved" in result, result
+    assert cluster.grid(a1, "Drained") == 1
+    wait_until(lambda: a1.entries() == [], 15, "the entry taken back")
+    assert list((NODES[0].storage / "GridBlobs").rglob("*.sbc")) == []
+
+
 # What a player hears when the record stays locked: the lock wait runs out, or
 # the store gives up with an error
 STORAGE_FAILED = (

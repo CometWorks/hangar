@@ -48,9 +48,12 @@ class Player:
 
     # --- chat ----------------------------------------------------------------
 
-    def _chat(self) -> list[tuple[str, str, str]]:
-        hud = self.api.get_chat_messages().get("hud") or []
-        return [(m.get("sender"), m.get("text"), m.get("timestamp")) for m in hud]
+    def _chat(self) -> list[tuple[str, str, int]]:
+        # Remote's log of the multiplayer chat the client received, the
+        # plugins' replies included. Its HUD chat list stayed empty on a
+        # GPU-less host (llvmpipe only), while this log had every reply.
+        messages = self.api.get_chat_messages().get("messages") or []
+        return [(m.get("Sender"), m.get("Text"), m.get("Sequence")) for m in messages]
 
     def mark(self) -> set:
         return set(self._chat())

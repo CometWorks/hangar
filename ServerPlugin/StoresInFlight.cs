@@ -12,8 +12,10 @@ namespace ServerPlugin;
 /// a time. When the store ends, the grids leave the world only if they are still here and unchanged
 /// (no new pilot, the same blocks): otherwise the entry goes again and the ship stays where it is. A
 /// grid that a cluster handover is moving waits for the move's end: kept here, it leaves the world;
-/// moved, its entry goes. A node stop in the window keeps the ship in the world, and at worst also
-/// in the Hangar.
+/// moved, its entry goes. A grid the cluster froze for a handover or a drain is on its way into another
+/// node's copy or a save, so it can't leave the world here: its store is refused, and one that lands
+/// while it is frozen takes its entry back (SE-2466). A node stop in the window keeps the ship in the
+/// world, and at worst also in the Hangar.
 /// </summary>
 internal static class StoresInFlight
 {
@@ -38,6 +40,11 @@ internal static class StoresInFlight
         if (grids.Any(grid => flights.ContainsKey(grid.EntityId)))
         {
             error = "That grid is already being stored.";
+            return false;
+        }
+        if (Frozen(grids))
+        {
+            error = "That grid is moving between servers, try again in a moment.";
             return false;
         }
         var flight = new Flight
@@ -84,12 +91,18 @@ internal static class StoresInFlight
             !moved
             && flight.Grids.All(grid => !grid.MarkedForClose && !grid.Closed)
             && flight.Grids.Sum(grid => grid.BlocksCount) == flight.Blocks
-            && Pilots(flight.Grids) <= flight.Pilots;
+            && Pilots(flight.Grids) <= flight.Pilots
+            && !Frozen(flight.Grids);
         if (here)
             foreach (var grid in flight.Grids)
                 grid.Close();
         flight.Ended(here);
     }
+
+    // The cluster's frozen mark (ClusterRuntime.IsFrozen), absent outside a cluster
+    private static bool Frozen(IEnumerable<MyCubeGrid> grids) =>
+        AppDomain.CurrentDomain.GetData("CometWorks.Cluster.IsFrozen") is Func<long, bool> frozen
+        && grids.Any(grid => frozen(grid.EntityId));
 
     private static int Pilots(IEnumerable<MyCubeGrid> grids) =>
         grids.Sum(grid => grid.GetFatBlocks<MyCockpit>().Count(seat => seat.Pilot != null));
