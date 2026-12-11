@@ -80,9 +80,10 @@ entry a ship:
   base built into the ground goes back into the ground. Other grids still count. Off: a grid
   moved aside goes to a spot clear of the terrain too, which for a base built into the ground
   can be on the surface.
-- `StaticLoadMovesAside` and `DynamicLoadMovesAside` (default on). Off: a grid loaded at its
-  original position comes back exactly there, and is never moved to a free spot. When another
-  grid is in the way the load is refused, the player is told why and the entry stays.
+- `StaticLoadMovesAside` (default off) and `DynamicLoadMovesAside` (default on). Off: a grid
+  loaded at its original position comes back exactly there, and is never moved to a free spot.
+  When another grid is in the way the load is refused, the player is told why and the entry
+  stays. So by default a base comes back exactly where it was saved, and a ship moves aside.
 
 Whatever the options, a load never puts a grid inside another grid. Each block is checked
 against the grids of the node that loads it, and against the bounding spheres of the grids on

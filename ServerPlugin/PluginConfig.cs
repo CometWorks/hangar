@@ -190,14 +190,14 @@ public class PluginConfig : PluginSdk.Config.PluginConfig, IPluginConfig
     } = true;
 
     [BoolOption(
-        "A base loaded at its original position moves to a free spot nearby when something is in the way. Off: it comes back exactly where it was saved, and a grid in the way refuses the load and keeps the entry.",
+        "A base loaded at its original position moves to a free spot nearby when something is in the way. Off (the default): it comes back exactly where it was saved, and a grid in the way refuses the load and keeps the entry.",
         Parent = "save"
     )]
     public bool StaticLoadMovesAside
     {
         get;
         set => SetField(ref field, value);
-    } = true;
+    } = false;
 
     [BoolOption(
         "A ship (an entry without a static grid) ignores planets and asteroids where it comes back, also when it is moved aside. Other grids still count.",

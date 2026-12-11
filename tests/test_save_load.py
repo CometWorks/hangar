@@ -239,7 +239,7 @@ def test_load_does_not_overlap_another_grid(game):
     """Something else took the spot since the save: the load must not put the
     grid inside it. Both are stations, so physics doesn't push them apart."""
     a = game.a
-    game.configure(DefaultLoadMode="OriginalPosition")
+    game.configure(DefaultLoadMode="OriginalPosition", StaticLoadMovesAside=True)
     game.paste("Spot keeper", static=True)
     origin = game.grid("Spot keeper")["pos"]
     saved_id(a.hangar("save Spot keeper"))

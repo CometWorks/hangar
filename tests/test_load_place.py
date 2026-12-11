@@ -2,7 +2,8 @@
 it, a grid in the way refuses the load and keeps the entry, and !hangar undo
 puts the grids of the latest load back into the hangar at the spot they were
 saved. Static entries (bases) and dynamic ones (ships) have options of their
-own; by default a base moved aside stays in the rock, a ship as before."""
+own; by default a base comes back exactly where it was saved, in the rock too,
+and a ship moves aside as before."""
 
 from __future__ import annotations
 
@@ -15,8 +16,8 @@ from conftest import distance, saved_id, wait_until
 from test_where_saved import WHERE_SAVED, station_beside
 from test_zones import info
 
-# Bases come back exactly where they were saved
-BASES_STAY = {"StaticLoadMovesAside": False}
+# Bases move aside when something is in the way, which they don't by default
+BASES_MOVE = "StaticLoadMovesAside=True"
 # Rock around the base and the other grid, further out than moving clear of
 # that grid's sphere takes the base
 DEEP_ROCK_M = 200.0
@@ -58,8 +59,9 @@ def buried_base(game, name: str, rock: float = 12.0) -> dict:
 
 
 def test_a_base_in_rock_moved_aside_stays_in_the_rock(game):
-    """The default: it moves only clear of the other grid's sphere"""
+    """It moves only clear of the other grid's sphere"""
     game.configure(**WHERE_SAVED)
+    assert game.a.probe("set", BASES_MOVE) == "Probe set: done"
     base = buried_base(game, "Kept in rock", DEEP_ROCK_M)
 
     reply = game.a.hangar("load")
@@ -70,7 +72,8 @@ def test_a_base_in_rock_moved_aside_stays_in_the_rock(game):
 def test_a_base_in_rock_is_moved_out_when_terrain_counts(game):
     """1.3.1's behavior, which sent a base on the Moon to the surface"""
     game.configure(**WHERE_SAVED)
-    assert game.a.probe("set", "StaticLoadIgnoresTerrain=False") == "Probe set: done"
+    reply = game.a.probe("set", "StaticLoadIgnoresTerrain=False", BASES_MOVE)
+    assert reply == "Probe set: done"
     base = buried_base(game, "Moved base", DEEP_ROCK_M)
 
     reply = game.a.hangar("load")
@@ -79,10 +82,8 @@ def test_a_base_in_rock_is_moved_out_when_terrain_counts(game):
 
 
 def test_a_base_in_rock_comes_back_in_place(game):
+    """The default"""
     game.configure(**WHERE_SAVED)
-    # Apart, as one chat line can't hold all the options
-    args = [f"{k}={v}" for k, v in BASES_STAY.items()]
-    assert game.a.probe("set", *args) == "Probe set: done"
     base = buried_base(game, "Buried base")
 
     assert game.a.hangar("load") == "Loaded Buried base from hangar."
@@ -93,7 +94,7 @@ def test_a_base_in_rock_comes_back_in_place(game):
 
 def test_a_grid_in_the_way_refuses_a_base_and_keeps_the_entry(game):
     a = game.a
-    game.configure(DefaultLoadMode="OriginalPosition", **BASES_STAY)
+    game.configure(DefaultLoadMode="OriginalPosition")
     game.paste("Kept out", static=True)
     origin = game.grid("Kept out")["pos"]
     short_id = saved_id(a.hangar("save Kept out"))
@@ -125,7 +126,7 @@ def test_a_ship_that_may_not_move_aside_is_refused(game):
 def test_bases_options_leave_ships_alone(game):
     """A ship still moves aside with the bases' options on"""
     a = game.a
-    game.configure(DefaultLoadMode="OriginalPosition", **BASES_STAY)
+    game.configure(DefaultLoadMode="OriginalPosition")
     game.paste("Free ship")
     origin = game.grid("Free ship")["pos"]
     saved_id(a.hangar("save Free ship"))
@@ -137,7 +138,7 @@ def test_bases_options_leave_ships_alone(game):
 
 def test_undo_puts_a_moved_load_back_where_it_was_saved(game):
     a = game.a
-    game.configure(**UNDO)
+    game.configure(**UNDO, StaticLoadMovesAside=True)
     game.paste("Undo me", static=True)
     a.probe("fill", '"Undo me"', "SteelPlate", 40)
     origin = game.grid("Undo me")["pos"]
