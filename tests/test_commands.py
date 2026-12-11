@@ -187,7 +187,7 @@ def test_status(game):
         "default_load_mode": "NearPlayer",
         "players_may_choose_load_place": "True",
         "load_clear_of_grid_spheres": "False",
-        "static_load_ignores_terrain": "False",
+        "static_load_ignores_terrain": "True",
         "static_load_moves_aside": "True",
         "dynamic_load_ignores_terrain": "False",
         "dynamic_load_moves_aside": "True",

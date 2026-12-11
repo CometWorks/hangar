@@ -75,9 +75,11 @@ defaults Hangar behaves as it did before they came:
 Bases and ships have options of their own. An entry with a static grid is a base, any other
 entry a ship:
 
-- `StaticLoadIgnoresTerrain` and `DynamicLoadIgnoresTerrain` (default off). On: planets and
-  asteroids don't count where the grid comes back, also when it is moved aside, so a base built
-  into the ground goes back into the ground. Other grids still count.
+- `StaticLoadIgnoresTerrain` (default on) and `DynamicLoadIgnoresTerrain` (default off). On:
+  planets and asteroids don't count where the grid comes back, also when it is moved aside, so a
+  base built into the ground goes back into the ground. Other grids still count. Off: a grid
+  moved aside goes to a spot clear of the terrain too, which for a base built into the ground
+  can be on the surface.
 - `StaticLoadMovesAside` and `DynamicLoadMovesAside` (default on). Off: a grid loaded at its
   original position comes back exactly there, and is never moved to a free spot. When another
   grid is in the way the load is refused, the player is told why and the entry stays.

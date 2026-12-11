@@ -246,6 +246,8 @@ def test_load_does_not_overlap_another_grid(game):
     game.paste("Squatter", static=True)
     assert distance(game.grid("Squatter")["pos"], origin) < 0.5
 
-    assert a.hangar("load") == "Loaded Spot keeper from hangar."
+    # A base moved aside says how far, as it ignores the terrain by default
+    reply = a.hangar("load")
+    assert reply.startswith("Loaded Spot keeper from hangar, "), reply
     assert distance(game.grid("Spot keeper")["pos"], origin) > 10
     assert distance(game.grid("Squatter")["pos"], origin) < 0.5

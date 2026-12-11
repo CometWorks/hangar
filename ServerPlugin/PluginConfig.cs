@@ -187,7 +187,7 @@ public class PluginConfig : PluginSdk.Config.PluginConfig, IPluginConfig
     {
         get;
         set => SetField(ref field, value);
-    } = false;
+    } = true;
 
     [BoolOption(
         "A base loaded at its original position moves to a free spot nearby when something is in the way. Off: it comes back exactly where it was saved, and a grid in the way refuses the load and keeps the entry.",
