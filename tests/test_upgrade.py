@@ -129,7 +129,8 @@ def test_standalone_data_of_the_released_version():
     match = COOLDOWN.fullmatch(a.hangar("save Kept 2"))
     assert match and 30 < int(match.group(1)) <= 60
     assert tree(*data) == written, "reading rewrote the data"
-    assert a.hangar("load 1") == "Loaded Kept 1 from hangar."
+    # This version adds the reminder of !hangar undo after the first load
+    assert a.hangar("load 1").splitlines()[0] == "Loaded Kept 1 from hangar."
     assert grids(a, "Kept 1") == 1
     configure(a, SaveCooldownMinutes=0, MaxEntriesPerPlayer=0)
     saved_id(a.hangar("save Kept 2"))
@@ -173,7 +174,7 @@ def test_cluster_directory_of_the_released_version():
     assert tree(storage) == written, "loading rewrote the data"
     assert a2.entries() == ["Old 1", "Old 2"]
     assert tree(storage) == written, "reading rewrote the data"
-    assert a2.hangar("load 1") == "Loaded Old 1 from hangar."
+    assert a2.hangar("load 1").splitlines()[0] == "Loaded Old 1 from hangar."
     assert grids(a2, "Old 1") == 1
     assert a1.entries() == ["Old 2"]
     paste(a2, "New 1")

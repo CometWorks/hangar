@@ -39,7 +39,12 @@ class Cluster:
         self.pasted = itertools.count()
 
     def configure(self, **options) -> None:
-        values = {"SaveCooldownMinutes": 0, "MaxEntriesPerPlayer": 0, **options}
+        values = {
+            "SaveCooldownMinutes": 0,
+            "MaxEntriesPerPlayer": 0,
+            "LoadUndoSeconds": 0,
+            **options,
+        }
         for player in (self.a1, self.a2):
             reply = player.probe("config", *(f"{k}={v}" for k, v in values.items()))
             assert reply == "Probe config: done", reply

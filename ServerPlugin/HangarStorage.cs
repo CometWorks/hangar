@@ -9,6 +9,7 @@ using PluginSdk.Clustering;
 using PluginSdk.Storage;
 using Sandbox;
 using Sandbox.Common.ObjectBuilders;
+using Sandbox.Definitions;
 using Sandbox.Game.Entities;
 using Sandbox.Game.Entities.Character;
 using Sandbox.Game.World;
@@ -44,6 +45,9 @@ public sealed class HangarStorage
     // A command that never ended (an exception in a callback, a handover that never settled) frees
     // its player after this, so no exit path can lock a player out
     private static readonly TimeSpan BusyLimit = TimeSpan.FromMinutes(2);
+
+    // The players told about !hangar undo after a load since this process started
+    private readonly HashSet<ulong> reminded = new HashSet<ulong>();
 
     public HangarStorage(Plugin plugin)
     {
@@ -578,7 +582,12 @@ public sealed class HangarStorage
     /// it while the grids are still in the world: <see cref="Confirm"/> gives the claim back once
     /// they left, <see cref="Unstore"/> takes the entry out when they stay.
     /// </summary>
-    private async Task<Stored> Store(Snapshot snapshot, bool playerRules, bool overLimit = false)
+    private async Task<Stored> Store(
+        Snapshot snapshot,
+        bool playerRules,
+        bool overLimit = false,
+        string undoing = null
+    )
     {
         var steamId = snapshot.SteamId;
         var entry = snapshot.Entry;
@@ -590,6 +599,16 @@ public sealed class HangarStorage
         {
             var state = await store.ReadPlayer(steamId);
             Prune(state);
+            // An undo takes its load's place in the record once, wherever it runs
+            if (undoing != null)
+            {
+                if (state.LastLoad?.Token != undoing)
+                {
+                    await store.DeleteBlob(entry.BlobPath);
+                    return new Stored { Error = "That load was undone already." };
+                }
+                state.LastLoad = null;
+            }
             string error = null;
             var full = !overLimit && Full(state, steamId, out error);
             if (full || playerRules && !CheckCooldown(state, out error))
@@ -856,6 +875,7 @@ public sealed class HangarStorage
                 }
 
                 var entry = fetched.Entry;
+                var savedAt = WorldMatrix(fetched.Grids[0]).Translation;
                 if (
                     !Place(
                         identityId,
@@ -884,6 +904,7 @@ public sealed class HangarStorage
                     return;
                 }
 
+                var shift = WorldMatrix(fetched.Grids[0]).Translation - savedAt;
                 MyEntities.RemapObjectBuilderCollection(fetched.Grids);
                 foreach (var grid in fetched.Grids)
                 {
@@ -895,13 +916,32 @@ public sealed class HangarStorage
                     moved > 0
                         ? $"Loaded {entry.GridName} from hangar, {moved:0} m from where it was saved as that spot is taken."
                         : $"Loaded {entry.GridName} from hangar.";
+                var undo =
+                    Config.LoadUndoSeconds > 0
+                        ? new HangarLastLoad
+                        {
+                            Token = fetched.Token,
+                            GridName = entry.GridName,
+                            Base = fetched.Grids.Any(grid => grid.IsStatic),
+                            Utc = DateTimeOffset.UtcNow.ToString("O"),
+                            Zone = entry.Zone ?? "",
+                            GridIds = fetched.Grids.Select(grid => grid.EntityId).ToList(),
+                            MovedX = shift.X,
+                            MovedY = shift.Y,
+                            MovedZ = shift.Z,
+                        }
+                        : null;
                 // The grid is out and the claim keeps the entry from loading again: the forget is
                 // retried until it lands
                 Retry(
                     $"forget loaded entry {entry.Id} of {steamId}",
-                    () => Forget(steamId, entry, fetched.Token)
+                    () => Forget(steamId, entry, fetched.Token, undo)
                 );
                 Finish(steamId, reply, text, null);
+                if (undo != null && UndoAllowed(undo) && reminded.Add(steamId))
+                    reply(
+                        $"If {entry.GridName} came back wrong, !hangar undo puts it back into your hangar, at the spot it was saved, for the next {Span(Config.LoadUndoSeconds)}."
+                    );
             }
         );
     }
@@ -966,14 +1006,20 @@ public sealed class HangarStorage
         throw new IOException("The player's record kept changing");
     }
 
-    // Removes a loaded entry with its claim, then its blob
-    private async Task<bool> Forget(ulong steamId, HangarEntry entry, string token)
+    // Removes a loaded entry with its claim, then its blob, and keeps the load for its undo
+    private async Task<bool> Forget(
+        ulong steamId,
+        HangarEntry entry,
+        string token,
+        HangarLastLoad undo
+    )
     {
         for (var attempt = 0; attempt < Attempts; attempt++)
         {
             var state = await store.ReadPlayer(steamId);
             Prune(state);
             state.Claims.RemoveAll(claim => claim.Token == token);
+            state.LastLoad = undo;
             var id = entry.Id;
             if (state.Entries.RemoveAll(e => e.Id == id) == 0)
                 plugin.Log.Warning($"Hangar entry {id} of {steamId} was gone already");
@@ -1000,8 +1046,9 @@ public sealed class HangarStorage
     {
         moved = 0;
         error = null;
-        // The spheres of the other grids around its saved spot: LoadClearOfGridSpheres applies
-        var clearOfSpheres = spheres != null;
+        // The spheres of the other grids around its saved spot, from every cluster node, for a load
+        // at its original position. LoadClearOfGridSpheres also keeps it out of them.
+        var clearOfSpheres = spheres != null && Config.LoadClearOfGridSpheres;
         if (character != null && (character.MarkedForClose || character.Closed))
             character = null;
 
@@ -1038,13 +1085,38 @@ public sealed class HangarStorage
         if (zone != null)
             MoveInside(zone, grids);
 
+        var isBase = grids.Any(grid => grid.IsStatic);
+        var ignoreTerrain = isBase
+            ? Config.StaticLoadIgnoresTerrain
+            : Config.DynamicLoadIgnoresTerrain;
+        // Only a load at its original position may stay where it was saved, whatever is there
+        var movesAside =
+            near
+            || zone != null
+            || (isBase ? Config.StaticLoadMovesAside : Config.DynamicLoadMovesAside);
         if (
-            clearOfSpheres
-                ? !TryMoveClearOfGrids(grids, spheres, out moved)
-                : !TryMoveToFreeSpace(grids, zone != null)
+            movesAside
+            && !(
+                clearOfSpheres || ignoreTerrain
+                    ? TryMoveClearOfGrids(
+                        grids,
+                        clearOfSpheres ? spheres : Array.Empty<BoundingSphereD>(),
+                        ignoreTerrain,
+                        out moved
+                    )
+                    : TryMoveToFreeSpace(grids, zone != null)
+            )
         )
         {
             error = $"No free space to load {entry.GridName}. Clear the spot or load it elsewhere.";
+            return false;
+        }
+
+        // A grid never comes back inside another one, wherever it was put
+        if (InTheWay(grids, spheres))
+        {
+            error =
+                $"{entry.GridName} stays in your hangar: another grid is in the way where it would come back. Move that grid and load it again.";
             return false;
         }
 
@@ -1061,6 +1133,141 @@ public sealed class HangarStorage
             ? entry.Zone ?? ""
             : ZoneName(zone ?? AdminZoneAt(bounds.Center));
         return AllowLoad(identityId, entry, backIn, out error);
+    }
+
+    // Whether !hangar undo would take this load back, as far as the options and its kind go
+    private bool UndoAllowed(HangarLastLoad load) =>
+        Config.LoadUndoSeconds > 0 && Config.StaticLoadIgnoresTerrain && load.Base;
+
+    /// <summary>
+    /// <c>!hangar undo</c>: puts the grids of the player's latest load back into the hangar, at the
+    /// spot they were saved, within LoadUndoSeconds of the load, and replies on the game thread. They
+    /// go as they are now, moved back by what the load moved them, so nothing taken out of them since
+    /// comes back twice. Like a save it takes no cooldown and may take a slot past the limit.
+    /// </summary>
+    public void UndoLoad(ulong steamId, string ownerName, Action<string> reply)
+    {
+        if (!Config.Enabled)
+        {
+            reply("Hangar is disabled.");
+            return;
+        }
+
+        // Undo is for a base that went into the ground or was moved off its spot by mistake
+        if (Config.LoadUndoSeconds <= 0 || !Config.StaticLoadIgnoresTerrain)
+        {
+            reply("Undo is off on this server.");
+            return;
+        }
+
+        if (!Begin(steamId, out var error))
+        {
+            reply(error);
+            return;
+        }
+
+        Run(
+            () => store.ReadPlayer(steamId),
+            (state, failure) =>
+            {
+                if (failure != null)
+                {
+                    Finish(steamId, reply, null, failure);
+                    return;
+                }
+
+                var last = state.LastLoad;
+                if (last == null)
+                {
+                    Finish(steamId, reply, "There is no load to undo.", null);
+                    return;
+                }
+
+                if (!last.Base)
+                {
+                    Finish(
+                        steamId,
+                        reply,
+                        $"Only the load of a base can be undone, and {last.GridName} is a ship.",
+                        null
+                    );
+                    return;
+                }
+
+                if (
+                    DateTimeOffset.UtcNow - ParseDate(last.Utc)
+                    > TimeSpan.FromSeconds(Config.LoadUndoSeconds)
+                )
+                {
+                    Finish(
+                        steamId,
+                        reply,
+                        $"Too late to undo the load of {last.GridName}: undo works for {Span(Config.LoadUndoSeconds)} after a load.",
+                        null
+                    );
+                    return;
+                }
+
+                var grids = last
+                    .GridIds.Select(id =>
+                        MyEntities.TryGetEntityById(id, out var entity)
+                            ? entity as MyCubeGrid
+                            : null
+                    )
+                    .ToList();
+                if (grids.Count == 0 || grids.Any(grid => grid == null || grid.MarkedForClose))
+                {
+                    Finish(
+                        steamId,
+                        reply,
+                        $"{last.GridName} is not all here as it was loaded, so its load can't be undone.",
+                        null
+                    );
+                    return;
+                }
+
+                var snapshot = TakeSnapshot(steamId, ownerName, grids, null, out error);
+                if (snapshot == null || !StoresInFlight.Take(snapshot.Grids, out error))
+                {
+                    Finish(steamId, reply, error, null);
+                    return;
+                }
+
+                var back = -new Vector3D(last.MovedX, last.MovedY, last.MovedZ);
+                Shift(snapshot.Definitions.ShipBlueprints[0].CubeGrids, back);
+                snapshot.Entry.OriginalX += back.X;
+                snapshot.Entry.OriginalY += back.Y;
+                snapshot.Entry.OriginalZ += back.Z;
+                snapshot.Entry.Zone = last.Zone ?? "";
+
+                Run(
+                    () => Store(snapshot, playerRules: false, overLimit: true, last.Token),
+                    (stored, storeFailure) =>
+                    {
+                        if (storeFailure != null || stored.Error != null)
+                        {
+                            StoresInFlight.Release(snapshot.Grids);
+                            if (storeFailure != null)
+                                Settle(snapshot, kept: true);
+                            Finish(steamId, reply, stored?.Error, storeFailure);
+                            return;
+                        }
+                        Land(
+                            snapshot,
+                            landed =>
+                                Finish(
+                                    steamId,
+                                    reply,
+                                    landed
+                                        ? $"Undone: {last.GridName} is back in your hangar, at the spot it was saved."
+                                        : Moved,
+                                    null
+                                )
+                        );
+                    }
+                );
+            }
+        );
     }
 
     /// <summary>Deletes a stored entry and its blob, and replies on the game thread</summary>
@@ -1264,11 +1471,12 @@ public sealed class HangarStorage
 
     // Leaves the grids where they are when their bounding sphere meets no other grid's and their
     // boxes hit nothing, as in IsObstructed, otherwise moves them all to the nearest spot clear of
-    // the spheres and of whatever else is there, terrain too. Safe zones only count when the grids
-    // weren't in one. False when there is no such spot within FreeSpotReach.
+    // the spheres and of whatever else is there, terrain too unless ignoreTerrain. Safe zones only
+    // count when the grids weren't in one. False when there is no such spot within FreeSpotReach.
     private static bool TryMoveClearOfGrids(
         IReadOnlyList<MyObjectBuilder_CubeGrid> grids,
         IReadOnlyList<BoundingSphereD> others,
+        bool ignoreTerrain,
         out double moved
     )
     {
@@ -1298,7 +1506,7 @@ public sealed class HangarStorage
                 moved = Vector3D.Distance(spot, center);
                 if (moved > FreeSpotReach)
                     break;
-                if (!IsFree(spot, ship.Radius, inZone))
+                if (!IsFree(spot, ship.Radius, inZone, ignoreTerrain))
                     continue;
 
                 Shift(grids, spot - center);
@@ -1310,12 +1518,18 @@ public sealed class HangarStorage
         return false;
     }
 
-    private static bool IsFree(Vector3D center, double radius, bool allowSafezones)
+    private static bool IsFree(
+        Vector3D center,
+        double radius,
+        bool allowSafezones,
+        bool ignoreTerrain
+    )
     {
         var sphere = new BoundingSphereD(center, radius);
         if (
             !MySession.IsInsideWorld(center)
-            || MySession.Static.VoxelMaps.GetOverlappingWithSphere(ref sphere) != null
+            || !ignoreTerrain
+                && MySession.Static.VoxelMaps.GetOverlappingWithSphere(ref sphere) != null
         )
             return false;
 
@@ -1327,6 +1541,7 @@ public sealed class HangarStorage
                 shape,
                 ref center,
                 ref rotation,
+                entity => ignoreTerrain && entity is MyVoxelBase,
                 allowSafezones: allowSafezones
             );
         }
@@ -1434,6 +1649,130 @@ public sealed class HangarStorage
             shape.RemoveReference();
         }
     }
+
+    // Whether a block of the grids would be inside another grid: this node's grids by their physics,
+    // block by block, and the other nodes' grids by their bounding spheres, the only shape of them
+    // this node knows. Terrain, characters and floating objects don't count, and a block may touch
+    // its neighbor. ponytail: one physics query per block, which only a load asks for.
+    private static bool InTheWay(
+        IReadOnlyList<MyObjectBuilder_CubeGrid> grids,
+        IReadOnlyList<BoundingSphereD> spheres
+    )
+    {
+        // This node answers for its own grids too: their spheres are checked by physics instead
+        var here = MyEntities
+            .GetEntities()
+            .OfType<MyCubeGrid>()
+            .Select(grid => grid.PositionComp.WorldVolume)
+            .ToList();
+        var remote = (spheres ?? Array.Empty<BoundingSphereD>())
+            .Where(sphere =>
+                !here.Any(local =>
+                    Vector3D.DistanceSquared(local.Center, sphere.Center) < 1e-4
+                    && Math.Abs(local.Radius - sphere.Radius) < 1e-2
+                )
+            )
+            .ToList();
+
+        var shapes = new Dictionary<Vector3, HkShape>();
+        try
+        {
+            foreach (var grid in grids)
+            {
+                var size = MyDefinitionManager.Static.GetCubeSize(grid.GridSizeEnum);
+                // A block may rest on another grid's, as landing gear on a pad
+                var margin = 0.1f * size;
+                var matrix = WorldMatrix(grid);
+                var inverse = MatrixD.Invert(matrix);
+                var rotation = Quaternion.CreateFromRotationMatrix(in matrix);
+                var whole = (BoundingBoxD)grid.CalculateBoundingBox();
+                var near = remote
+                    .Select(sphere => new BoundingSphereD(
+                        Vector3D.Transform(sphere.Center, inverse),
+                        sphere.Radius
+                    ))
+                    .Where(sphere => whole.Intersects(sphere))
+                    .ToList();
+                // Block by block only where the whole grid's box meets something
+                var touches = Penetrates(
+                    shapes,
+                    (Vector3)whole.HalfExtents - margin,
+                    Vector3D.Transform(whole.Center, matrix),
+                    rotation
+                );
+                if (!touches && near.Count == 0)
+                    continue;
+
+                foreach (var block in grid.CubeBlocks)
+                {
+                    Cells(block, out var min, out var max);
+                    var local = (Vector3D)(min + max) * (size / 2.0);
+                    var half = (Vector3)(max - min + Vector3I.One) * (size / 2f);
+                    var box = new BoundingBoxD(local - half + margin, local + half - margin);
+                    if (near.Any(sphere => box.Intersects(sphere)))
+                        return true;
+                    if (
+                        touches
+                        && Penetrates(
+                            shapes,
+                            half - margin,
+                            Vector3D.Transform(local, matrix),
+                            rotation
+                        )
+                    )
+                        return true;
+                }
+            }
+            return false;
+        }
+        finally
+        {
+            foreach (var shape in shapes.Values)
+                shape.RemoveReference();
+        }
+    }
+
+    // Whether a box of these half extents there meets another grid's physics
+    private static bool Penetrates(
+        Dictionary<Vector3, HkShape> shapes,
+        Vector3 half,
+        Vector3D center,
+        Quaternion rotation
+    )
+    {
+        half = Vector3.Max(half, new Vector3(0.01f));
+        if (!shapes.TryGetValue(half, out var shape))
+            shapes[half] = shape = new HkBoxShape(half);
+        return MyEntities.IsShapePenetrating(
+            shape,
+            ref center,
+            ref rotation,
+            entity => !(entity is MyCubeGrid),
+            allowSafezones: true
+        );
+    }
+
+    // The cells a block takes in its grid
+    private static void Cells(MyObjectBuilder_CubeBlock block, out Vector3I min, out Vector3I max)
+    {
+        min = block.Min;
+        var cells = Vector3I.One;
+        if (MyDefinitionManager.Static.TryGetCubeBlockDefinition(block.GetId(), out var definition))
+        {
+            ((MyBlockOrientation)block.BlockOrientation).GetMatrix(out var orientation);
+            cells = Vector3I.Abs(
+                Vector3I.Round(Vector3.TransformNormal((Vector3)definition.Size, orientation))
+            );
+        }
+        max = min + cells - Vector3I.One;
+    }
+
+    private static string Span(int seconds) =>
+        seconds % 60 == 0
+            ? seconds == 60
+                ? "minute"
+                : $"{seconds / 60} minutes"
+            : $"{seconds} seconds";
 
     private static MatrixD WorldMatrix(MyObjectBuilder_CubeGrid grid) =>
         grid.PositionAndOrientation?.GetMatrix() ?? MatrixD.Identity;

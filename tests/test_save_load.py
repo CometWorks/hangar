@@ -239,13 +239,15 @@ def test_load_does_not_overlap_another_grid(game):
     """Something else took the spot since the save: the load must not put the
     grid inside it. Both are stations, so physics doesn't push them apart."""
     a = game.a
-    game.configure(DefaultLoadMode="OriginalPosition")
+    game.configure(DefaultLoadMode="OriginalPosition", StaticLoadMovesAside=True)
     game.paste("Spot keeper", static=True)
     origin = game.grid("Spot keeper")["pos"]
     saved_id(a.hangar("save Spot keeper"))
     game.paste("Squatter", static=True)
     assert distance(game.grid("Squatter")["pos"], origin) < 0.5
 
-    assert a.hangar("load") == "Loaded Spot keeper from hangar."
+    # A base moved aside says how far, as it ignores the terrain by default
+    reply = a.hangar("load")
+    assert reply.startswith("Loaded Spot keeper from hangar, "), reply
     assert distance(game.grid("Spot keeper")["pos"], origin) > 10
     assert distance(game.grid("Squatter")["pos"], origin) < 0.5

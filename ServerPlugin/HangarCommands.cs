@@ -124,10 +124,10 @@ public abstract class HangarCommandModule : CommandModule
         if (nearPlayer && !config.PlayersMayChooseLoadPlace)
             return "On this server players can't choose where a grid comes back.";
 
+        // A load at its original position asks every node what is there: no grid may be in the way
         if (
             nearPlayer
             || config.DefaultLoadMode != HangarLoadMode.OriginalPosition
-            || !config.LoadClearOfGridSpheres
             || config.AdminSafeZonesOnly
         )
             return LoadEntry(plugin, selector, nearPlayer, null);
@@ -167,7 +167,7 @@ public abstract class HangarCommandModule : CommandModule
                     {
                         try
                         {
-                            if (spheres == null)
+                            if (spheres == null && config.LoadClearOfGridSpheres)
                                 reply(
                                     "Can't see what is at that spot right now. Try again in a moment."
                                 );
@@ -228,6 +228,17 @@ public abstract class HangarCommandModule : CommandModule
         return null;
     }
 
+    protected string UndoLoad()
+    {
+        if (!TryGetPlugin(out var plugin, out var error))
+            return error;
+        if (!TryGetPlayerCaller(out var steamId, out _, out var callerName, out error))
+            return error;
+
+        plugin.Storage.UndoLoad(steamId, callerName, Replier());
+        return null;
+    }
+
     protected string RemoveEntry(string selector, string[] more)
     {
         selector = string.Join(" ", new[] { selector }.Concat(more));
@@ -267,6 +278,11 @@ public abstract class HangarCommandModule : CommandModule
                         $"default_load_mode: {config.DefaultLoadMode}",
                         $"players_may_choose_load_place: {config.PlayersMayChooseLoadPlace}",
                         $"load_clear_of_grid_spheres: {config.LoadClearOfGridSpheres}",
+                        $"static_load_ignores_terrain: {config.StaticLoadIgnoresTerrain}",
+                        $"static_load_moves_aside: {config.StaticLoadMovesAside}",
+                        $"dynamic_load_ignores_terrain: {config.DynamicLoadIgnoresTerrain}",
+                        $"dynamic_load_moves_aside: {config.DynamicLoadMovesAside}",
+                        $"load_undo_seconds: {config.LoadUndoSeconds}",
                         $"admin_safe_zones_only: {config.AdminSafeZonesOnly}",
                         $"block_vanilla_grid_storage: {config.BlockVanillaGridStorage}",
                         $"block_vanilla_hangar_commands: {config.BlockVanillaHangarCommands}",
@@ -413,6 +429,10 @@ public sealed class HangarCommands : HangarCommandModule
     [Permission(MyPromoteLevel.None)]
     public string Load(params string[] selector) => LoadEntry(selector);
 
+    [Command("undo", "Puts the base of your latest load back into the hangar, where it was saved")]
+    [Permission(MyPromoteLevel.None)]
+    public string Undo() => UndoLoad();
+
     [Command("remove", "Deletes one stored grid")]
     [Permission(MyPromoteLevel.None)]
     public string Remove(string selector, params string[] more) => RemoveEntry(selector, more);
@@ -465,6 +485,10 @@ public sealed class HangarShortCommands : HangarCommandModule
     [Command("load", "Loads one stored grid. Add true to force near-player placement")]
     [Permission(MyPromoteLevel.None)]
     public string Load(params string[] selector) => LoadEntry(selector);
+
+    [Command("undo", "Puts the base of your latest load back into the hangar, where it was saved")]
+    [Permission(MyPromoteLevel.None)]
+    public string Undo() => UndoLoad();
 
     [Command("remove", "Deletes one stored grid")]
     [Permission(MyPromoteLevel.None)]

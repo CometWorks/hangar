@@ -542,6 +542,9 @@ def focus_gameplay(api: RemoteAPI, timeout: float = 30.0) -> None:
         if not extra:
             return
         if "MyGuiScreenLoading" not in screens:
-            api.close_screen(extra[-1])
+            try:
+                api.close_screen(extra[-1])
+            except Exception:  # noqa: BLE001 -- it closed itself since the list (404)
+                pass
         time.sleep(0.5)
     raise TimeoutError("Could not get back to the gameplay screen")

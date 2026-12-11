@@ -14,11 +14,13 @@ using Sandbox.Game.Entities;
 using Sandbox.Game.Entities.Blocks;
 using Sandbox.Game.Entities.Cube;
 using Sandbox.Game.World;
+using Sandbox.ModAPI;
 using VRage;
 using VRage.Game;
 using VRage.Game.Entity;
 using VRage.Game.ModAPI;
 using VRage.Game.ObjectBuilders.Components;
+using VRage.ModAPI;
 using VRage.ObjectBuilders;
 using VRage.Plugins;
 using VRageMath;
@@ -438,6 +440,79 @@ public sealed class ProbeCommands : CommandModule
             MySessionComponentSafeZones.RemoveSafeZone((MySafeZone)zone);
         Zones.Clear();
         return "Probe unzone: done";
+    }
+
+    private static readonly List<IMyVoxelMap> Asteroids = new List<IMyVoxelMap>();
+
+    [Command(
+        "asteroid",
+        "Makes a round stone asteroid of this radius around a point; inside=whether a grid of this name is in rock."
+    )]
+    [Permission(MyPromoteLevel.Admin)]
+    public string Asteroid(double x, double y, double z, float radius, string name = "")
+    {
+        var center = new Vector3D(x, y, z);
+        var voxels = MyAPIGateway.Session.VoxelMaps;
+        int size = 64;
+        while (size < 2 * radius + 16)
+            size *= 2;
+        IMyVoxelMap map = voxels.CreateVoxelMap(
+            "HangarProbeAsteroid" + Asteroids.Count,
+            voxels.CreateStorage(new Vector3I(size)),
+            center - size / 2.0,
+            0
+        );
+        // At once, where the mod API's FillInShape only sends a request
+        Sandbox.Engine.Voxels.MyVoxelGenerator.FillInShape(
+            (Sandbox.Game.Entities.MyVoxelBase)map,
+            new Sandbox.Engine.Voxels.MyShapeSphere { Center = center, Radius = radius },
+            0
+        );
+        Asteroids.Add(map);
+        MyCubeGrid grid = Named(name).FirstOrDefault();
+        BoundingSphereD volume = grid?.PositionComp.WorldVolume ?? new BoundingSphereD(center, 1);
+        bool inside =
+            Sandbox.Game.World.MySession.Static.VoxelMaps.GetOverlappingWithSphere(ref volume)
+            != null;
+        return $"Probe asteroid: inside={inside}";
+    }
+
+    [Command("set", "Sets Name=value pairs of the Hangar options, leaving the others as they are.")]
+    [Permission(MyPromoteLevel.Admin)]
+    public string Set(params string[] options)
+    {
+        object config = Config;
+        foreach (string option in options)
+        {
+            string[] pair = option.Split(new[] { '=' }, 2);
+            PropertyInfo property = config.GetType().GetProperty(pair[0]);
+            if (property == null)
+                return $"Probe set: no option {pair[0]}";
+            property.SetValue(config, Parse(property.PropertyType, pair[1]));
+        }
+        SaveConfig();
+        return "Probe set: done";
+    }
+
+    [Command("unasteroid", "Removes the asteroids the probe made.")]
+    [Permission(MyPromoteLevel.Admin)]
+    public string Unasteroid()
+    {
+        foreach (IMyVoxelMap map in Asteroids)
+            map.Close();
+        Asteroids.Clear();
+        return "Probe unasteroid: done";
+    }
+
+    [Command(
+        "forgetreminders",
+        "Makes Hangar remind every player of !hangar undo on their next load again."
+    )]
+    [Permission(MyPromoteLevel.Admin)]
+    public string ForgetReminders()
+    {
+        ((HashSet<ulong>)Get(Storage, "reminded")).Clear();
+        return "Probe forgetreminders: done";
     }
 
     // refuse: the hook refuses every load; allow: it lets them through; off: no hook. Both

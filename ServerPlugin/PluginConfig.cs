@@ -179,6 +179,58 @@ public class PluginConfig : PluginSdk.Config.PluginConfig, IPluginConfig
         set => SetField(ref field, value);
     } = false;
 
+    [BoolOption(
+        "A base (an entry with a static grid) ignores planets and asteroids where it comes back: one saved in the ground goes back into it, also when it is moved aside. Other grids still count.",
+        Parent = "save"
+    )]
+    public bool StaticLoadIgnoresTerrain
+    {
+        get;
+        set => SetField(ref field, value);
+    } = true;
+
+    [BoolOption(
+        "A base loaded at its original position moves to a free spot nearby when something is in the way. Off (the default): it comes back exactly where it was saved, and a grid in the way refuses the load and keeps the entry.",
+        Parent = "save"
+    )]
+    public bool StaticLoadMovesAside
+    {
+        get;
+        set => SetField(ref field, value);
+    } = false;
+
+    [BoolOption(
+        "A ship (an entry without a static grid) ignores planets and asteroids where it comes back, also when it is moved aside. Other grids still count.",
+        Parent = "save"
+    )]
+    public bool DynamicLoadIgnoresTerrain
+    {
+        get;
+        set => SetField(ref field, value);
+    } = false;
+
+    [BoolOption(
+        "A ship loaded at its original position moves to a free spot nearby when something is in the way. Off: it comes back exactly where it was saved, and a grid in the way refuses the load and keeps the entry.",
+        Parent = "save"
+    )]
+    public bool DynamicLoadMovesAside
+    {
+        get;
+        set => SetField(ref field, value);
+    } = true;
+
+    [IntOption(
+        0,
+        86400,
+        "Seconds after loading a base during which the player may take it back with !hangar undo: the grids go back into the hangar, at the spot they were saved. Only for bases, and only while StaticLoadIgnoresTerrain is on. Zero turns undo off.",
+        Parent = "save"
+    )]
+    public int LoadUndoSeconds
+    {
+        get;
+        set => SetField(ref field, value);
+    } = 600;
+
     [DoubleOption(
         1,
         10000,
