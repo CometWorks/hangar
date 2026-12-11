@@ -30,8 +30,8 @@ from session import CLIENTS, SERVER, Player  # noqa: E402
 ATTACH = os.environ.get("HG_ATTACH") == "1"
 KEEP = os.environ.get("HG_KEEP") == "1"
 
-# No cooldown and no slot limit unless a test asks for them
-BASE_CONFIG = {"SaveCooldownMinutes": 0, "MaxEntriesPerPlayer": 0}
+# No cooldown, no slot limit and no undo (nor its reminder) unless a test asks for them
+BASE_CONFIG = {"SaveCooldownMinutes": 0, "MaxEntriesPerPlayer": 0, "LoadUndoSeconds": 0}
 # The test spots, a kilometer apart in empty space
 SITE_SPACING_M = 1000.0
 SITE_START = (20000.0, 0.0, 20000.0)

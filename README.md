@@ -72,6 +72,29 @@ defaults Hangar behaves as it did before they came:
   may stay in one; any other stays out of them. Off, it is moved aside only when its box hits
   something. `AdminSafeZonesOnly` places grids its own way and doesn't use this.
 
+Bases and ships have options of their own. An entry with a static grid is a base, any other
+entry a ship:
+
+- `StaticLoadIgnoresTerrain` and `DynamicLoadIgnoresTerrain` (default off). On: planets and
+  asteroids don't count where the grid comes back, also when it is moved aside, so a base built
+  into the ground goes back into the ground. Other grids still count.
+- `StaticLoadMovesAside` and `DynamicLoadMovesAside` (default on). Off: a grid loaded at its
+  original position comes back exactly there, and is never moved to a free spot. When another
+  grid is in the way the load is refused, the player is told why and the entry stays.
+
+Whatever the options, a load never puts a grid inside another grid. Each block is checked
+against the grids of the node that loads it, and against the bounding spheres of the grids on
+the other cluster nodes; terrain, characters and floating objects don't count here. A grid in
+the way refuses the load and the entry stays.
+
+`!hangar undo` takes back the player's latest load within `LoadUndoSeconds` (default 600, zero
+turns it off): the grids go back into the hangar as a new entry, moved back by what the load
+moved them, so a later load puts them where they were saved. They go as they are now, so
+nothing taken out of them since the load comes back twice. The undo takes no cooldown and may
+take a slot past the limit; a fee the `BeforeLoad` hook charged is not given back. It works
+while all grids of the load are still on the node the player is on and haven't split or merged.
+The first load of each player after a server start ends with a reminder of the command.
+
 Other server plugins can check or charge for a load through
 `ServerPlugin.HangarHooks.BeforeLoad`, which they set by reflection. Hangar calls it once
 the grid's spot is found, with the player's identity id, the zone the grid was saved in,
@@ -151,6 +174,11 @@ What it covers:
   the player or at the original position, keeping the original on save, rotor heads and
   docked ships with and without connected grids, a pilot getting out, and a load moved
   aside when another grid took its spot (`test_save_load.py`)
+- The base and ship load options and `!hangar undo`: a base saved in rock back in place, at
+  the defaults moved out as before, a grid in the way refusing a base or a ship and keeping the
+  entry, ships unchanged by the bases' options, an undo of a moved load back to the saved spot
+  with its cargo, an undo storing the grids as they are now, its time running out, undo off,
+  and the reminder on the first load (`test_load_place.py`)
 - `PlayersMayChooseLoadPlace` and `LoadClearOfGridSpheres`: the saved spot however far the
   player is, the nearest spot clear of another grid's bounding sphere, a ship stored from a
   shipyard, safe zones, and the defaults behaving as before (`test_where_saved.py`, and a

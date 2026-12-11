@@ -24,8 +24,28 @@ public sealed class HangarPlayerState
     public string LastSaveUtc { get; set; }
     public List<HangarClaim> Claims { get; set; } = new List<HangarClaim>();
 
+    /// <summary>The player's latest load, for <c>!hangar undo</c>; null when there is none to undo</summary>
+    public HangarLastLoad LastLoad { get; set; }
+
     [XmlIgnore]
     public string Version { get; set; }
+}
+
+/// <summary>
+/// A load that <c>!hangar undo</c> can take back: the grids it put into the world, and how far it
+/// moved them from where they were saved, so the undo stores them back at that spot. A node on an
+/// older Hangar drops it when it writes the record, which only ends the undo early.
+/// </summary>
+public sealed class HangarLastLoad
+{
+    public string Token { get; set; }
+    public string GridName { get; set; }
+    public string Utc { get; set; }
+    public string Zone { get; set; }
+    public List<long> GridIds { get; set; } = new List<long>();
+    public double MovedX { get; set; }
+    public double MovedY { get; set; }
+    public double MovedZ { get; set; }
 }
 
 /// <summary>
@@ -320,6 +340,10 @@ internal sealed class ConfigHangarStore : IHangarStore
         new Dictionary<ulong, List<HangarClaim>>();
     private readonly Dictionary<ulong, int> versions = new Dictionary<ulong, int>();
 
+    // An undo is good for minutes: a restart may end it
+    private readonly Dictionary<ulong, HangarLastLoad> lastLoads =
+        new Dictionary<ulong, HangarLastLoad>();
+
     internal ConfigHangarStore(Plugin plugin) => this.plugin = plugin;
 
     private string Version(ulong steamId) =>
@@ -351,6 +375,7 @@ internal sealed class ConfigHangarStore : IHangarStore
                 Claims = claims.TryGetValue(steamId, out var held)
                     ? held.ToList()
                     : new List<HangarClaim>(),
+                LastLoad = lastLoads.TryGetValue(steamId, out var last) ? last : null,
                 Version = Version(steamId),
             }
         );
@@ -363,6 +388,7 @@ internal sealed class ConfigHangarStore : IHangarStore
         versions[steamId] = versions.TryGetValue(steamId, out var count) ? count + 1 : 1;
         state.Version = Version(steamId);
         claims[steamId] = state.Claims.ToList();
+        lastLoads[steamId] = state.LastLoad;
 
         var owner = steamId.ToString(CultureInfo.InvariantCulture);
         Config.HangarEntries.RemoveAll(e => Owns(e, owner));
