@@ -138,13 +138,14 @@ def test_bases_options_leave_ships_alone(game):
 def test_undo_puts_a_moved_load_back_where_it_was_saved(game):
     a = game.a
     game.configure(**UNDO)
-    game.paste("Undo me")
+    game.paste("Undo me", static=True)
     a.probe("fill", '"Undo me"', "SteelPlate", 40)
     origin = game.grid("Undo me")["pos"]
     saved_id(a.hangar("save Undo me"))
     game.paste("Undo squatter", static=True)
 
-    assert a.hangar("load").splitlines()[0] == "Loaded Undo me from hangar."
+    reply = a.hangar("load").splitlines()[0]
+    assert reply.startswith("Loaded Undo me from hangar, "), reply
     assert distance(game.grid("Undo me")["pos"], origin) > 10
 
     assert a.hangar("undo") == UNDONE.format("Undo me")
@@ -164,7 +165,7 @@ def test_undo_stores_the_grids_as_they_are_now(game):
     """What was taken out of them after the load doesn't come back twice"""
     a = game.a
     game.configure(**UNDO)
-    game.paste("Changed")
+    game.paste("Changed", static=True)
     saved_id(a.hangar("save Changed"))
     a.hangar("load")
     assert a.probe("grind", '"Changed"') == "Probe grind: done"
@@ -176,7 +177,7 @@ def test_undo_stores_the_grids_as_they_are_now(game):
 def test_undo_ends_after_its_time(game):
     a = game.a
     game.configure(**{**UNDO, "LoadUndoSeconds": 2})
-    game.paste("Late")
+    game.paste("Late", static=True)
     saved_id(a.hangar("save Late"))
     a.hangar("load")
     time.sleep(3)
@@ -204,7 +205,7 @@ def test_the_first_load_reminds_of_undo(game):
     a = game.a
     game.configure(**UNDO)
     assert a.probe("forgetreminders") == "Probe forgetreminders: done"
-    game.paste("Reminded")
+    game.paste("Reminded", static=True)
     saved_id(a.hangar("save Reminded"))
 
     assert a.hangar("load").splitlines() == [
@@ -214,3 +215,25 @@ def test_the_first_load_reminds_of_undo(game):
     saved_id(a.hangar("save Reminded"))
     assert a.hangar("load") == "Loaded Reminded from hangar."
     wait_until(lambda: game.grid("Reminded")["count"] == 1, 5, "the second load")
+
+
+def test_undo_is_only_for_bases_that_ignore_the_terrain(game):
+    """Neither offers undo in the reply nor takes the load back"""
+    a = game.a
+    game.configure(**UNDO)
+    assert a.probe("forgetreminders") == "Probe forgetreminders: done"
+    game.paste("Ship load")
+    saved_id(a.hangar("save Ship load"))
+    assert a.hangar("load") == "Loaded Ship load from hangar."
+    assert (
+        a.hangar("undo")
+        == "Only the load of a base can be undone, and Ship load is a ship."
+    )
+    assert game.grid("Ship load")["count"] == 1
+
+    assert a.probe("set", "StaticLoadIgnoresTerrain=False") == "Probe set: done"
+    game.paste("Base load", static=True, offset=(0.0, 0.0, -90.0))
+    saved_id(a.hangar("save Base load"))
+    assert a.hangar("load") == "Loaded Base load from hangar."
+    assert a.hangar("undo") == "Undo is off on this server."
+    assert game.grid("Base load")["count"] == 1

@@ -922,6 +922,7 @@ public sealed class HangarStorage
                         {
                             Token = fetched.Token,
                             GridName = entry.GridName,
+                            Base = fetched.Grids.Any(grid => grid.IsStatic),
                             Utc = DateTimeOffset.UtcNow.ToString("O"),
                             Zone = entry.Zone ?? "",
                             GridIds = fetched.Grids.Select(grid => grid.EntityId).ToList(),
@@ -937,7 +938,7 @@ public sealed class HangarStorage
                     () => Forget(steamId, entry, fetched.Token, undo)
                 );
                 Finish(steamId, reply, text, null);
-                if (undo != null && reminded.Add(steamId))
+                if (undo != null && UndoAllowed(undo) && reminded.Add(steamId))
                     reply(
                         $"If {entry.GridName} came back wrong, !hangar undo puts it back into your hangar, at the spot it was saved, for the next {Span(Config.LoadUndoSeconds)}."
                     );
@@ -1134,6 +1135,10 @@ public sealed class HangarStorage
         return AllowLoad(identityId, entry, backIn, out error);
     }
 
+    // Whether !hangar undo would take this load back, as far as the options and its kind go
+    private bool UndoAllowed(HangarLastLoad load) =>
+        Config.LoadUndoSeconds > 0 && Config.StaticLoadIgnoresTerrain && load.Base;
+
     /// <summary>
     /// <c>!hangar undo</c>: puts the grids of the player's latest load back into the hangar, at the
     /// spot they were saved, within LoadUndoSeconds of the load, and replies on the game thread. They
@@ -1148,7 +1153,8 @@ public sealed class HangarStorage
             return;
         }
 
-        if (Config.LoadUndoSeconds <= 0)
+        // Undo is for a base that went into the ground or was moved off its spot by mistake
+        if (Config.LoadUndoSeconds <= 0 || !Config.StaticLoadIgnoresTerrain)
         {
             reply("Undo is off on this server.");
             return;
@@ -1174,6 +1180,17 @@ public sealed class HangarStorage
                 if (last == null)
                 {
                     Finish(steamId, reply, "There is no load to undo.", null);
+                    return;
+                }
+
+                if (!last.Base)
+                {
+                    Finish(
+                        steamId,
+                        reply,
+                        $"Only the load of a base can be undone, and {last.GridName} is a ship.",
+                        null
+                    );
                     return;
                 }
 

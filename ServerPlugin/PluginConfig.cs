@@ -222,7 +222,7 @@ public class PluginConfig : PluginSdk.Config.PluginConfig, IPluginConfig
     [IntOption(
         0,
         86400,
-        "Seconds after a load during which the player may take it back with !hangar undo: the grids go back into the hangar, at the spot they were saved. Zero turns undo off.",
+        "Seconds after loading a base during which the player may take it back with !hangar undo: the grids go back into the hangar, at the spot they were saved. Only for bases, and only while StaticLoadIgnoresTerrain is on. Zero turns undo off.",
         Parent = "save"
     )]
     public int LoadUndoSeconds

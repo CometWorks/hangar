@@ -40,6 +40,9 @@ public sealed class HangarLastLoad
 {
     public string Token { get; set; }
     public string GridName { get; set; }
+
+    /// <summary>Whether the load had a static grid: only a base's load can be undone.</summary>
+    public bool Base { get; set; }
     public string Utc { get; set; }
     public string Zone { get; set; }
     public List<long> GridIds { get; set; } = new List<long>();

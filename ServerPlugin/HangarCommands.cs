@@ -429,10 +429,7 @@ public sealed class HangarCommands : HangarCommandModule
     [Permission(MyPromoteLevel.None)]
     public string Load(params string[] selector) => LoadEntry(selector);
 
-    [Command(
-        "undo",
-        "Puts the grids of your latest load back into the hangar, where they were saved"
-    )]
+    [Command("undo", "Puts the base of your latest load back into the hangar, where it was saved")]
     [Permission(MyPromoteLevel.None)]
     public string Undo() => UndoLoad();
 
@@ -489,10 +486,7 @@ public sealed class HangarShortCommands : HangarCommandModule
     [Permission(MyPromoteLevel.None)]
     public string Load(params string[] selector) => LoadEntry(selector);
 
-    [Command(
-        "undo",
-        "Puts the grids of your latest load back into the hangar, where they were saved"
-    )]
+    [Command("undo", "Puts the base of your latest load back into the hangar, where it was saved")]
     [Permission(MyPromoteLevel.None)]
     public string Undo() => UndoLoad();
 

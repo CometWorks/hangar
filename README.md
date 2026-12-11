@@ -90,12 +90,15 @@ the other cluster nodes; terrain, characters and floating objects don't count he
 the way refuses the load and the entry stays.
 
 `!hangar undo` takes back the player's latest load within `LoadUndoSeconds` (default 600, zero
-turns it off): the grids go back into the hangar as a new entry, moved back by what the load
+turns it off), when it was a base and `StaticLoadIgnoresTerrain` is on; a ship's load can't be
+undone. It is there for a base that came back into a hole the terrain has since filled, or was
+moved off its spot. The grids go back into the hangar as a new entry, moved back by what the load
 moved them, so a later load puts them where they were saved. They go as they are now, so
 nothing taken out of them since the load comes back twice. The undo takes no cooldown and may
 take a slot past the limit; a fee the `BeforeLoad` hook charged is not given back. It works
 while all grids of the load are still on the node the player is on and haven't split or merged.
-The first load of each player after a server start ends with a reminder of the command.
+The first base each player loads after a server start ends with a reminder of the command,
+when undo is on.
 
 Other server plugins can check or charge for a load through
 `ServerPlugin.HangarHooks.BeforeLoad`, which they set by reflection. Hangar calls it once
