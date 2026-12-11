@@ -82,7 +82,7 @@ def test_a_grid_in_the_way_refuses_a_base_and_keeps_the_entry(game):
     game.paste("Kept out", static=True)
     origin = game.grid("Kept out")["pos"]
     short_id = saved_id(a.hangar("save Kept out"))
-    game.paste("Squatter", static=True)
+    game.paste("Blocker", static=True)
 
     assert a.hangar("load") == in_the_way("Kept out")
     assert game.grid("Kept out")["count"] == 0
@@ -90,7 +90,7 @@ def test_a_grid_in_the_way_refuses_a_base_and_keeps_the_entry(game):
     assert a.entry_id().startswith(short_id)
 
     # Once the spot is clear it loads where it was saved
-    assert a.probe("move", '"Squatter"', 0, 100, 0).startswith("Probe move: pos=")
+    assert a.probe("move", '"Blocker"', 0, 100, 0).startswith("Probe move: pos=")
     assert a.hangar("load") == "Loaded Kept out from hangar."
     assert distance(game.grid("Kept out")["pos"], origin) < 0.5
 
