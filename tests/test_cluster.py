@@ -191,6 +191,25 @@ def store_result(player: Player) -> str:
     )
 
 
+def test_automatic_store_cancels_when_a_head_attaches(cluster):
+    """Adding a rotor head while the entry is written must keep both grids in the world."""
+    a = cluster.a1
+    name = "Reattached"
+    xml = world.blueprint(world.grid_xml(name, world.rotor_base()))
+    x, y, z = SITE
+    a.paste(xml, (x, y, z - 30.0 - 15.0 * next(cluster.pasted)))
+    wait_until(lambda: cluster.grid(a, name), 15, "the rotor base")
+    with Held(3.0):
+        reply = a.probe("storeover", name, CLIENT_A.steam_id, *SITE)
+        assert reply == "Probe storeover: running", reply
+        assert a.probe("attach", name) != "Probe attach: top=0"
+    result = store_result(a)
+    assert result.startswith("stored=False") and "moved" in result, result
+    assert "group=2 " in a.probe("grid", name)
+    wait_until(lambda: a.entries() == [], 15, "the entry taken back")
+    assert list((NODES[0].storage / "GridBlobs").rglob("*.sbc")) == []
+
+
 def test_store_hook_leaves_the_game_thread_free(cluster):
     """The store hook answers at once and stores on a worker: the ship stays in
     the world, and can't be stored a second time, until the entry is written;

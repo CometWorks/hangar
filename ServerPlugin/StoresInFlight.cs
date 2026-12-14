@@ -27,6 +27,7 @@ internal static class StoresInFlight
         public int Pilots;
         public Action<bool> Ended;
         public bool Leaving;
+        public bool Automatic;
     }
 
     private static readonly Dictionary<long, Flight> flights = new Dictionary<long, Flight>();
@@ -35,8 +36,17 @@ internal static class StoresInFlight
     private static long nextRegistrationTick;
 
     /// <summary>Takes the grids for a store, or says why not</summary>
-    public static bool Take(IReadOnlyList<MyCubeGrid> grids, out string error)
+    public static bool Take(
+        IReadOnlyList<MyCubeGrid> grids,
+        out string error,
+        bool automatic = false
+    )
     {
+        if (automatic && !SteadyGroup(grids))
+        {
+            error = "Automatic storage requires a complete, stationary grid group.";
+            return false;
+        }
         if (grids.Any(grid => flights.ContainsKey(grid.EntityId)))
         {
             error = "That grid is already being stored.";
@@ -49,6 +59,7 @@ internal static class StoresInFlight
         }
         var flight = new Flight
         {
+            Automatic = automatic,
             Grids = grids.ToList(),
             Blocks = grids.Sum(grid => grid.BlocksCount),
             Pilots = Pilots(grids),
@@ -92,11 +103,36 @@ internal static class StoresInFlight
             && flight.Grids.All(grid => !grid.MarkedForClose && !grid.Closed)
             && flight.Grids.Sum(grid => grid.BlocksCount) == flight.Blocks
             && Pilots(flight.Grids) <= flight.Pilots
-            && !Frozen(flight.Grids);
+            && !Frozen(flight.Grids)
+            && (!flight.Automatic || SteadyGroup(flight.Grids));
         if (here)
             foreach (var grid in flight.Grids)
                 grid.Close();
         flight.Ended(here);
+    }
+
+    // A ship can start moving or dock while the worker writes the entry.
+    // Compare the actual members, since a replacement head can have the same block count.
+    private static bool SteadyGroup(IReadOnlyList<MyCubeGrid> grids)
+    {
+        const float maxSpeed = 0.1f;
+        const float maxSpin = (float)(0.1 * Math.PI / 180);
+        if (grids.Count == 0 || MyCubeGridGroups.Static is not { } trees)
+            return false;
+        var members = new HashSet<MyCubeGrid>(grids);
+        var root = grids[0];
+        return members.Count == grids.Count
+            && members.SetEquals(trees.Logical.GetGroupNodes(root))
+            && members.SetEquals(trees.Mechanical.GetGroupNodes(root))
+            && members.SetEquals(trees.Physical.GetGroupNodes(root))
+            && members.All(g =>
+                g.InScene
+                && !g.Closed
+                && !g.MarkedForClose
+                && g.Physics != null
+                && g.Physics.LinearVelocity.LengthSquared() <= maxSpeed * maxSpeed
+                && g.Physics.AngularVelocity.LengthSquared() <= maxSpin * maxSpin
+            );
     }
 
     // The cluster's frozen mark (ClusterRuntime.IsFrozen), absent outside a cluster

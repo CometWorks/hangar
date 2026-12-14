@@ -720,7 +720,7 @@ public sealed class HangarStorage
         }
 
         var snapshot = TakeSnapshot(steamId, ownerName, grids, AdminZoneAt(zoneAt), out var error);
-        if (snapshot == null || !StoresInFlight.Take(grids, out error))
+        if (snapshot == null || !StoresInFlight.Take(grids, out error, automatic: overLimit))
         {
             done(false, false, error);
             return;

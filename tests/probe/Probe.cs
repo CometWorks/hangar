@@ -604,13 +604,38 @@ public sealed class ProbeCommands : CommandModule
         "Calls HangarHooks.StoreOverLimitAsync on a grid, for a player, with this point for the zone."
     )]
     [Permission(MyPromoteLevel.Admin)]
-    public string StoreOver(string name, ulong steamId, double x, double y, double z)
+    public string StoreOver(
+        string name,
+        ulong steamId,
+        double x,
+        double y,
+        double z,
+        string test = ""
+    )
     {
         var grid = Named(name).First();
         var grids = MyCubeGridGroups
             .Static.Mechanical.GetGroup(grid)
             .Nodes.Select(n => n.NodeData)
             .ToList();
+        if (test.Length != 0)
+        {
+            var child = grids.Single(g => g != grid);
+            switch (test)
+            {
+                case "partial":
+                    grids.Remove(child);
+                    break;
+                case "turn":
+                    child.Physics.AngularVelocity = new Vector3(0, 0.01f, 0);
+                    break;
+                case "move":
+                    child.Physics.LinearVelocity = new Vector3(0.2f, 0, 0);
+                    break;
+                default:
+                    throw new ArgumentException(test);
+            }
+        }
         lastStore = "running";
         Action<bool, bool, string> done = (stored, full, error) =>
             lastStore = $"stored={stored}|full={full}|error={error}";

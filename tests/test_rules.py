@@ -93,6 +93,19 @@ def test_server_store_goes_past_the_slot_limit(game):
     assert "Over 1" in listed and "Over 2" in listed, listed
 
 
+def test_server_store_requires_a_complete_steady_group(game):
+    a = game.a
+    game.paste("Parts", world.rotor_base())
+    a.probe("attach", '"Parts"')
+    for test in ("partial", "turn", "move"):
+        result = a.probe("storeover", '"Parts"', a.steam_id, *game.at(), test)
+        assert (
+            "stored=False|full=False|error=Automatic storage requires" in result
+        ), result
+        assert game.grid("Parts")["group"] == 2
+    assert "Parts" not in a.hangar("list")
+
+
 def test_block_limit(game):
     a = game.a
     game.configure(MaxBlocksPerEntry=world.SHIP_BLOCKS - 1)
