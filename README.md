@@ -119,7 +119,8 @@ past the limit, for grids the server moves out of the way: the player can't save
 they are back under it.
 
 For automatic moves through `StoreOverLimitAsync`, pass the entire logical group. The
-physical and mechanical groups must contain exactly the same grids. Every member must have
+physical and mechanical groups must contain exactly the same grids. Hangar refuses a ship
+docked to another grid by a connector or locked to it by landing gear. Every member must have
 physics and stay at or below 0.1 m/s and 0.1 degrees per second at both checks. Hangar checks
 when it accepts the request and again before closing the grids. If the group changes or
 starts moving while the entry is written, Hangar withdraws the entry and leaves the grids in

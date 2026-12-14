@@ -115,6 +115,7 @@ internal static class StoresInFlight
     // Compare the actual members, since a replacement head can have the same block count.
     private static bool SteadyGroup(IReadOnlyList<MyCubeGrid> grids)
     {
+        // Keep these limits in sync with the cluster plugin's BridgeCleanup.MaxSpeed and MaxSpin.
         const float maxSpeed = 0.1f;
         const float maxSpin = (float)(0.1 * Math.PI / 180);
         if (grids.Count == 0 || MyCubeGridGroups.Static is not { } trees)
