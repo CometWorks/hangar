@@ -57,6 +57,17 @@ entry remembers the zone it was saved in. A grid loaded in that zone goes back w
 was saved; in another zone it loads near the player and is pulled inside the zone, and a
 zone with no room for it refuses the load.
 
+`SaveCooldownMinutes` and `LoadCooldownMinutes` are separate: a player waits the one after a
+successful save before saving again, and the other after a successful load before loading again.
+A failed command starts neither. The load cooldown is off by default; `!hangar undo` takes none.
+
+`EnemyBlocksSaveKilometers` (default 0, off) keeps players from storing a grid out of a fight:
+when an online enemy player is within that many kilometers of the grids' bounding sphere, the
+save is refused. The enemy's character counts, or what it controls: a cockpit, a turret, a
+remote-controlled ship. Enemies are as the game reckons them, so two players without a faction
+are enemies. Only a player's own save is checked, not the `Store` hooks, and in a
+cluster only the players on the node the grid is on.
+
 `DefaultLoadMode` says where a loaded grid comes back, `NearPlayer` or `OriginalPosition`. By
 default it is in front of the player, and players may ask for that with
 `!hangar load <grid> true` in the other mode as well. Two options change that; at their
@@ -198,7 +209,7 @@ What it covers:
   shipyard, safe zones, and the defaults behaving as before (`test_where_saved.py`, and a
   config from before the options in `test_restart.py`)
 - Who may save what and how often: majority ownership, the slot, block and PCU limits,
-  the save cooldown, and the plugin switched off (`test_rules.py`)
+  the save and load cooldowns, an enemy nearby, and the plugin switched off (`test_rules.py`)
 - The `!hangar` and `!h` commands: list, info, entry selectors, remove and delete,
   status, enable and disable, permissions, bad input, two players' hangars, the
   blocking of other hangar commands, and the patches on the vanilla grid storage

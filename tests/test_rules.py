@@ -1,5 +1,6 @@
 """What may be saved, and how often: majority ownership, the slot, block and
-PCU limits, the save cooldown, and the plugin switched off."""
+PCU limits, the save and load cooldowns, enemies nearby, and the plugin
+switched off."""
 
 from __future__ import annotations
 
@@ -169,6 +170,47 @@ def test_loading_does_not_wait_for_the_cooldown(game):
     game.paste("Cool load")
     saved_id(a.hangar("save Cool load"))
     assert a.hangar("load") == "Loaded Cool load from hangar."
+
+
+def test_load_cooldown(game):
+    a = game.a
+    game.configure(LoadCooldownMinutes=30)
+    game.paste("Lc one")
+    game.paste("Lc two", offset=(0.0, 0.0, -50.0))
+    saved_id(a.hangar("save Lc one"))
+    saved_id(a.hangar("save Lc two"))
+
+    # A failed load doesn't start the cooldown
+    assert a.hangar("load Lc none") == "No hangar entry matches 'Lc none'."
+    assert a.hangar("load Lc one").startswith("Loaded Lc one from hangar")
+    assert a.hangar("load Lc two") == "Load cooldown active for 30 more minutes."
+    assert a.entries() == ["Lc two"]
+
+    # Saving doesn't wait for it
+    saved_id(a.hangar("save Lc one"))
+
+    assert a.probe("loadcooldown", a.steam_id, 20) == "Probe cooldown: done"
+    assert a.hangar("load Lc two") == "Load cooldown active for 10 more minutes."
+    assert a.probe("loadcooldown", a.steam_id, 31) == "Probe cooldown: done"
+    assert a.hangar("load Lc two").startswith("Loaded Lc two from hangar")
+
+
+def test_enemy_nearby_refuses_a_save(game):
+    """Players without a faction are enemies: B nearby keeps A from storing
+    a grid out of a fight, and B far enough away doesn't"""
+    a = game.a
+    game.configure(EnemyBlocksSaveKilometers=1)
+    game.paste("Under fire")
+    game.bring_b()
+    assert (
+        a.hangar("save Under fire")
+        == "An enemy is within 1 km of Under fire: it can't go into the hangar now."
+    )
+    assert game.grid("Under fire")["count"] == 1
+    assert a.entries() == []
+
+    game.bring_b(game.at(3000.0))
+    assert saved_id(a.hangar("save Under fire"))
 
 
 def test_disabled_plugin_neither_saves_nor_loads(game):

@@ -166,7 +166,15 @@ public sealed class ProbeCommands : CommandModule
 
     [Command("cooldown", "Moves a player's last save into the past by this many minutes.")]
     [Permission(MyPromoteLevel.Admin)]
-    public string Cooldown(ulong steamId, double minutesAgo)
+    public string Cooldown(ulong steamId, double minutesAgo) =>
+        MoveCooldown(steamId, minutesAgo, "LastSaveUtc");
+
+    [Command("loadcooldown", "Moves a player's last load into the past by this many minutes.")]
+    [Permission(MyPromoteLevel.Admin)]
+    public string LoadCooldown(ulong steamId, double minutesAgo) =>
+        MoveCooldown(steamId, minutesAgo, "LastLoadUtc");
+
+    private string MoveCooldown(ulong steamId, double minutesAgo, string field)
     {
         string stamp = DateTimeOffset.UtcNow.AddMinutes(-minutesAgo).ToString("O");
         string id = steamId.ToString(CultureInfo.InvariantCulture);
@@ -176,7 +184,7 @@ public sealed class ProbeCommands : CommandModule
             if (!File.Exists(path))
                 return "Probe cooldown: no state";
             XDocument document = XDocument.Load(path);
-            document.Root.Element("LastSaveUtc").Value = stamp;
+            document.Root.Element(field).Value = stamp;
             document.Save(path);
             return "Probe cooldown: done";
         }
@@ -187,7 +195,7 @@ public sealed class ProbeCommands : CommandModule
             if ((string)Get(cooldowns[i], "SteamId") != id)
                 continue;
             object cooldown = cooldowns[i];
-            cooldown.GetType().GetProperty("LastSaveUtc").SetValue(cooldown, stamp);
+            cooldown.GetType().GetProperty(field).SetValue(cooldown, stamp);
             cooldowns[i] = cooldown;
             SaveConfig();
             return "Probe cooldown: done";

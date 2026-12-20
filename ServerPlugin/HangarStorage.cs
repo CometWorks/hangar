@@ -443,7 +443,7 @@ public sealed class HangarStorage
         out string error
     )
     {
-        if (Full(state, steamId, out error) || !CheckCooldown(state, out error))
+        if (Full(state, steamId, out error) || !CheckSaveCooldown(state, out error))
             return null;
 
         if (character.MarkedForClose || character.Closed)
@@ -477,6 +477,13 @@ public sealed class HangarStorage
         var bounds = BoundingBoxD.CreateInvalid();
         foreach (var grid in grids)
             bounds.Include(grid.PositionComp.WorldAABB);
+        if (EnemyNear(identityId, BoundingSphereD.CreateFromBoundingBox(bounds)))
+        {
+            error =
+                $"An enemy is within {Config.EnemyBlocksSaveKilometers:0.##} km of {mainGrid.DisplayName}: it can't go into the hangar now.";
+            return null;
+        }
+
         var zone = AdminZoneAt(bounds.Center);
         if (Config.AdminSafeZonesOnly && zone == null)
         {
@@ -488,6 +495,44 @@ public sealed class HangarStorage
         if (snapshot != null)
             snapshot.PlayerRules = true;
         return snapshot;
+    }
+
+    // Whether an online enemy player is within EnemyBlocksSaveKilometers of the grids' sphere.
+    // ponytail: this node's players only; a cluster broadcast like GridSpheres' if fights across a
+    // partition border turn out to matter.
+    private bool EnemyNear(long identityId, BoundingSphereD sphere)
+    {
+        if (Config.EnemyBlocksSaveKilometers <= 0)
+            return false;
+
+        var reach = sphere.Radius + Config.EnemyBlocksSaveKilometers * 1000;
+        foreach (var player in MySession.Static.Players.GetOnlinePlayers())
+        {
+            if (player.IsBot || player.Identity == null)
+                continue;
+
+            // The character, or what it controls: a cockpit, a turret, a remote-controlled drone
+            var entity = player.Controller?.ControlledEntity?.Entity;
+            if (
+                entity == null
+                || entity.Closed
+                || entity.MarkedForClose
+                || entity is MyCharacter { IsDead: true }
+            )
+                continue;
+
+            if (
+                MyIDModule.GetRelationPlayerPlayer(identityId, player.Identity.IdentityId)
+                != MyRelationsBetweenPlayers.Enemies
+            )
+                continue;
+
+            var distance = Vector3D.Distance(entity.PositionComp.GetPosition(), sphere.Center);
+            if (distance <= reach)
+                return true;
+        }
+
+        return false;
     }
 
     // Whether the player's slots are all taken; claimed entries still take one
@@ -611,7 +656,7 @@ public sealed class HangarStorage
             }
             string error = null;
             var full = !overLimit && Full(state, steamId, out error);
-            if (full || playerRules && !CheckCooldown(state, out error))
+            if (full || playerRules && !CheckSaveCooldown(state, out error))
             {
                 await store.DeleteBlob(entry.BlobPath);
                 return new Stored { Error = error, Full = full };
@@ -953,6 +998,8 @@ public sealed class HangarStorage
         {
             var state = await store.ReadPlayer(steamId);
             Prune(state);
+            if (!CheckLoadCooldown(state, out var cooldown))
+                return new Fetched { Error = cooldown };
             if (
                 !TryResolvePlayerEntry(
                     Visible(state, steamId),
@@ -1020,6 +1067,8 @@ public sealed class HangarStorage
             Prune(state);
             state.Claims.RemoveAll(claim => claim.Token == token);
             state.LastLoad = undo;
+            // The grid is out: only now does the load cooldown start
+            state.LastLoadUtc = DateTimeOffset.UtcNow.ToString("O");
             var id = entry.Id;
             if (state.Entries.RemoveAll(e => e.Id == id) == 0)
                 plugin.Log.Warning($"Hangar entry {id} of {steamId} was gone already");
@@ -1396,29 +1445,35 @@ public sealed class HangarStorage
         return false;
     }
 
-    private bool CheckCooldown(HangarPlayerState state, out string error)
+    private bool CheckSaveCooldown(HangarPlayerState state, out string error) =>
+        CheckCooldown(state.LastSaveUtc, Config.SaveCooldownMinutes, "Save", out error);
+
+    private bool CheckLoadCooldown(HangarPlayerState state, out string error) =>
+        CheckCooldown(state.LastLoadUtc, Config.LoadCooldownMinutes, "Load", out error);
+
+    private static bool CheckCooldown(string lastUtc, int minutes, string what, out string error)
     {
         error = null;
-        if (Config.SaveCooldownMinutes <= 0)
+        if (minutes <= 0)
             return true;
 
         if (
-            string.IsNullOrWhiteSpace(state.LastSaveUtc)
+            string.IsNullOrWhiteSpace(lastUtc)
             || !DateTimeOffset.TryParse(
-                state.LastSaveUtc,
+                lastUtc,
                 CultureInfo.InvariantCulture,
                 DateTimeStyles.RoundtripKind,
-                out var lastSave
+                out var last
             )
         )
             return true;
 
-        var availableAt = lastSave.AddMinutes(Config.SaveCooldownMinutes);
+        var availableAt = last.AddMinutes(minutes);
         if (availableAt <= DateTimeOffset.UtcNow)
             return true;
 
         var remaining = availableAt - DateTimeOffset.UtcNow;
-        error = $"Save cooldown active for {Math.Ceiling(remaining.TotalMinutes)} more minutes.";
+        error = $"{what} cooldown active for {Math.Ceiling(remaining.TotalMinutes)} more minutes.";
         return false;
     }
 
