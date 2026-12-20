@@ -34,6 +34,9 @@ public struct HangarCooldown
 
     [StructMember("Last successful save in UTC")]
     public string LastSaveUtc { get; set; }
+
+    [StructMember("Last successful load in UTC")]
+    public string LastLoadUtc { get; set; }
 }
 
 public struct HangarEntry
@@ -326,6 +329,30 @@ public class PluginConfig : PluginSdk.Config.PluginConfig, IPluginConfig
         get;
         set => SetField(ref field, value);
     } = 60;
+
+    [IntOption(
+        0,
+        10080,
+        "Minutes between load commands per player, counted from the last successful load. Zero disables cooldown.",
+        Parent = "player-limits"
+    )]
+    public int LoadCooldownMinutes
+    {
+        get;
+        set => SetField(ref field, value);
+    } = 0;
+
+    [DoubleOption(
+        0,
+        1000,
+        "Kilometers around the grid's bounding sphere within which an online enemy player refuses a save, so a grid can't be stored out of a fight. Zero turns the check off.",
+        Parent = "player-limits"
+    )]
+    public double EnemyBlocksSaveKilometers
+    {
+        get;
+        set => SetField(ref field, value);
+    } = 0;
 
     [IntOption(
         0,

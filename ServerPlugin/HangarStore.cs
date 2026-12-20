@@ -13,7 +13,7 @@ using System.Xml.Serialization;
 namespace ServerPlugin;
 
 /// <summary>
-/// A player's hangar record: their entries, their last save for the cooldown, and the entries a
+/// A player's hangar record: their entries, their last save and load for the cooldowns, and the entries a
 /// load has claimed. Version is the store's and opaque, not part of the record: a replace succeeds
 /// only over the version it read.
 /// </summary>
@@ -22,6 +22,9 @@ public sealed class HangarPlayerState
 {
     public List<HangarEntry> Entries { get; set; } = new List<HangarEntry>();
     public string LastSaveUtc { get; set; }
+
+    /// <summary>The last successful load, for the load cooldown. A node on an older Hangar drops it.</summary>
+    public string LastLoadUtc { get; set; }
     public List<HangarClaim> Claims { get; set; } = new List<HangarClaim>();
 
     /// <summary>The player's latest load, for <c>!hangar undo</c>; null when there is none to undo</summary>
@@ -323,7 +326,10 @@ internal sealed class FileHangarStore : IHangarStore
         {
             var state = Read(path);
             entries += state.Entries.Count;
-            if (!string.IsNullOrWhiteSpace(state.LastSaveUtc))
+            if (
+                !string.IsNullOrWhiteSpace(state.LastSaveUtc)
+                || !string.IsNullOrWhiteSpace(state.LastLoadUtc)
+            )
                 cooldowns++;
         }
         return Task.FromResult((entries, cooldowns));
@@ -370,11 +376,13 @@ internal sealed class ConfigHangarStore : IHangarStore
     public Task<HangarPlayerState> ReadPlayer(ulong steamId)
     {
         var owner = steamId.ToString(CultureInfo.InvariantCulture);
+        var cooldown = Config.Cooldowns.FirstOrDefault(c => c.SteamId == owner);
         return Task.FromResult(
             new HangarPlayerState
             {
                 Entries = Config.HangarEntries.Where(e => Owns(e, owner)).ToList(),
-                LastSaveUtc = Config.Cooldowns.FirstOrDefault(c => c.SteamId == owner).LastSaveUtc,
+                LastSaveUtc = cooldown.LastSaveUtc,
+                LastLoadUtc = cooldown.LastLoadUtc,
                 Claims = claims.TryGetValue(steamId, out var held)
                     ? held.ToList()
                     : new List<HangarClaim>(),
@@ -397,13 +405,24 @@ internal sealed class ConfigHangarStore : IHangarStore
         Config.HangarEntries.RemoveAll(e => Owns(e, owner));
         Config.HangarEntries.AddRange(state.Entries);
         Config.NotifyChanged(nameof(Config.HangarEntries));
-        var cooldown = Config.Cooldowns.FirstOrDefault(c => c.SteamId == owner).LastSaveUtc;
-        if (cooldown != state.LastSaveUtc)
+        var cooldown = Config.Cooldowns.FirstOrDefault(c => c.SteamId == owner);
+        if (
+            cooldown.LastSaveUtc != state.LastSaveUtc
+            || cooldown.LastLoadUtc != state.LastLoadUtc
+        )
         {
             Config.Cooldowns.RemoveAll(c => c.SteamId == owner);
-            if (!string.IsNullOrWhiteSpace(state.LastSaveUtc))
+            if (
+                !string.IsNullOrWhiteSpace(state.LastSaveUtc)
+                || !string.IsNullOrWhiteSpace(state.LastLoadUtc)
+            )
                 Config.Cooldowns.Add(
-                    new HangarCooldown { SteamId = owner, LastSaveUtc = state.LastSaveUtc }
+                    new HangarCooldown
+                    {
+                        SteamId = owner,
+                        LastSaveUtc = state.LastSaveUtc,
+                        LastLoadUtc = state.LastLoadUtc,
+                    }
                 );
             Config.NotifyChanged(nameof(Config.Cooldowns));
         }

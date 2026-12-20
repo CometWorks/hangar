@@ -237,7 +237,10 @@ internal sealed class SharedHangarStore : IHangarStore
                                 );
                             var state = Parse(read.Data);
                             Interlocked.Add(ref entries, state.Entries.Count);
-                            if (!string.IsNullOrWhiteSpace(state.LastSaveUtc))
+                            if (
+                                !string.IsNullOrWhiteSpace(state.LastSaveUtc)
+                                || !string.IsNullOrWhiteSpace(state.LastLoadUtc)
+                            )
                                 Interlocked.Increment(ref cooldowns);
                         }
                         finally
