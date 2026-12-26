@@ -4,6 +4,8 @@ saves his own ships unless a test says otherwise."""
 
 from __future__ import annotations
 
+import time
+
 import world
 from conftest import distance, saved_id, wait_until
 
@@ -62,6 +64,45 @@ def test_load_brings_back_blocks_owner_and_inventory(game):
     # Loading consumes the entry and its blob
     assert a.hangar("list") == "Your hangar is empty."
     assert game.blobs(a) == []
+
+
+def test_load_keeps_the_landing_gears_autolock(game):
+    """One gear with AutoLock off and one with it on come back as they were"""
+    a = game.a
+    game.paste("Geared", world.geared_ship())
+    before = "Probe gears: autolock=False mode=Unlocked autolock=True mode=Unlocked"
+    assert a.probe("gears", "Geared") == before
+    saved_id(a.hangar("save Geared"))
+    assert a.hangar("load") == "Loaded Geared from hangar."
+    assert a.probe("gears", "Geared") == before
+
+
+def test_load_unlocks_a_gear_and_keeps_its_autolock(game):
+    """A gear locked when its ship was stored comes back unlocked, and doesn't
+    lock again by itself when its AutoLock is off"""
+    a = game.a
+    game.configure(DefaultLoadMode="OriginalPosition", IncludeConnectedGrids=False)
+    game.paste(
+        "Pad", world.armor([(x, 0, z) for x in range(5) for z in range(5)]), static=True
+    )
+    pad = game.grid("Pad")["pos"]
+    game.paste("Parked", world.geared_ship(), offset=(0.0, 60.0, -30.0))
+    parked = game.grid("Parked")["pos"]
+    a.probe("autolock", "Parked", False)
+    # The gears are thin plates at the top of their cells, so these reach into the pad
+    target = (pad[0] + 2.5, pad[1] + 3.15, pad[2] + 5.0)
+    a.probe("move", "Parked", *(t - p for t, p in zip(target, parked)))
+    assert a.probe("lockgears", "Parked").startswith("Probe lockgears: ")
+    locked = "Probe gears: autolock=False mode=Locked autolock=False mode=Locked"
+    wait_until(lambda: a.probe("gears", "Parked") == locked, 10, "the gears to lock")
+
+    saved_id(a.hangar("save Parked"))
+    assert a.hangar("load").startswith("Loaded Parked from hangar.")
+    # Longer than the 3 s after which a gear locks by itself
+    time.sleep(5)
+    gears = a.probe("gears", "Parked")
+    assert gears.count("autolock=False") == 2, gears
+    assert "mode=Locked" not in gears, gears
 
 
 def test_near_player_load_puts_the_grid_in_front_of_the_player(game):

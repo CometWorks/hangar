@@ -211,6 +211,17 @@ def test_help_shows_only_what_the_player_may_use(game):
         assert f"!hangar {command}" in help_a
 
 
+def test_help_offers_a_near_player_load_only_where_it_is_allowed(game):
+    hint = "Add true to force near-player placement"
+    for allowed in (True, False, True):
+        game.configure(PlayersMayChooseLoadPlace=allowed)
+        for root in ("hangar", "h"):
+            assert (hint in game.b.command(f"!{root} help")) == allowed
+            usage = game.b.command(f"!{root} help load")
+            assert "Loads one stored grid" in usage
+            assert (hint in usage) == allowed
+
+
 def test_players_see_only_their_own_hangar(game):
     a, b = game.a, game.b
     first, _ = save_two(game)

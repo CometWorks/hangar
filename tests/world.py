@@ -187,6 +187,26 @@ def ship() -> str:
 SHIP_BLOCKS = 8
 
 
+def geared_ship() -> str:
+    """A ship with two one-cell landing gears: AutoLock is off on the first, on
+    on the second"""
+
+    def gear(cell, auto_lock: bool) -> str:
+        return block(
+            "LandingGear",
+            "LargeBlockSmallMagneticPlate",
+            cell,
+            extra=f"<Enabled>true</Enabled><AutoLock>{str(auto_lock).lower()}</AutoLock>",
+        )
+
+    return (
+        armor(row(3))
+        + block("BatteryBlock", "LargeBlockBatteryBlock", (1, 1, 0))
+        + gear((0, -1, 0), False)
+        + gear((2, -1, 0), True)
+    )
+
+
 def rotor_base() -> str:
     """Armor and a rotor base; the probe builds its head, a grid of its own"""
     return armor(row(3)) + block(
