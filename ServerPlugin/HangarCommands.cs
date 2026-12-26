@@ -425,7 +425,7 @@ public sealed class HangarCommands : HangarCommandModule
     public string Save(params string[] gridNameOrEntityId) =>
         SaveEntry(string.Join(" ", gridNameOrEntityId ?? Array.Empty<string>()));
 
-    [Command("load", "Loads one stored grid. Add true to force near-player placement")]
+    [Command("load", "Loads one stored grid")]
     [Permission(MyPromoteLevel.None)]
     public string Load(params string[] selector) => LoadEntry(selector);
 
@@ -482,7 +482,7 @@ public sealed class HangarShortCommands : HangarCommandModule
     public string Save(params string[] gridNameOrEntityId) =>
         SaveEntry(string.Join(" ", gridNameOrEntityId ?? Array.Empty<string>()));
 
-    [Command("load", "Loads one stored grid. Add true to force near-player placement")]
+    [Command("load", "Loads one stored grid")]
     [Permission(MyPromoteLevel.None)]
     public string Load(params string[] selector) => LoadEntry(selector);
 
@@ -497,4 +497,22 @@ public sealed class HangarShortCommands : HangarCommandModule
     [Command("delete", "Deletes one stored grid")]
     [Permission(MyPromoteLevel.None)]
     public string Delete(string selector, params string[] more) => RemoveEntry(selector, more);
+}
+
+// Registered over the load commands above while PlayersMayChooseLoadPlace is on, so the help
+// offers the near-player load only where it works. See Plugin.RegisterCommands.
+[CommandRoot("hangar", "Hangar", "Save and load player grids from Quasar-managed storage")]
+public sealed class HangarLoadPlaceCommands : HangarCommandModule
+{
+    [Command("load", "Loads one stored grid. Add true to force near-player placement")]
+    [Permission(MyPromoteLevel.None)]
+    public string Load(params string[] selector) => LoadEntry(selector);
+}
+
+[CommandRoot("h", "Hangar", "Short alias for Hangar")]
+public sealed class HangarShortLoadPlaceCommands : HangarCommandModule
+{
+    [Command("load", "Loads one stored grid. Add true to force near-player placement")]
+    [Permission(MyPromoteLevel.None)]
+    public string Load(params string[] selector) => LoadEntry(selector);
 }

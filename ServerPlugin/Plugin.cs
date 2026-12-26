@@ -73,18 +73,7 @@ public class Plugin : IPlugin, ICommonPlugin
             return;
         }
 
-        try
-        {
-            ServerCommands.Register(
-                Assembly.GetExecutingAssembly(),
-                typeof(HangarCommands),
-                typeof(HangarShortCommands)
-            );
-        }
-        catch (Exception exception)
-        {
-            Log.Warning(exception, "Failed to register Hangar chat commands.");
-        }
+        RegisterCommands();
 
         try
         {
@@ -191,5 +180,28 @@ public class Plugin : IPlugin, ICommonPlugin
     private void ConfigChanged(object sender, PropertyChangedEventArgs e)
     {
         SaveConfig();
+        if (e.PropertyName == nameof(PluginConfig.PlayersMayChooseLoadPlace))
+            RegisterCommands();
+    }
+
+    // Command descriptions are fixed per class and a later registration of a command replaces the
+    // earlier one, so this also switches the help over when the option changes
+    private void RegisterCommands()
+    {
+        try
+        {
+            var assembly = Assembly.GetExecutingAssembly();
+            ServerCommands.Register(assembly, typeof(HangarCommands), typeof(HangarShortCommands));
+            if (_config.PlayersMayChooseLoadPlace)
+                ServerCommands.Register(
+                    assembly,
+                    typeof(HangarLoadPlaceCommands),
+                    typeof(HangarShortLoadPlaceCommands)
+                );
+        }
+        catch (Exception exception)
+        {
+            Log.Warning(exception, "Failed to register Hangar chat commands.");
+        }
     }
 }
