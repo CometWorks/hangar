@@ -177,12 +177,12 @@ public static class GridSerializer
         }
     }
 
+    // Unlocks the gears: what they held may be gone. AutoLock is the player's setting and stays.
     private static void ResetLandingGear(MyObjectBuilder_CubeGrid grid)
     {
         foreach (var block in grid.CubeBlocks.OfType<MyObjectBuilder_LandingGear>())
         {
             block.IsLocked = false;
-            block.AutoLock = true;
             block.FirstLockAttempt = false;
             block.AttachedEntityId = null;
             block.MasterToSlave = null;

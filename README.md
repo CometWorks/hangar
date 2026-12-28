@@ -73,8 +73,8 @@ default it is in front of the player, and players may ask for that with
 `!hangar load <grid> true` in the other mode as well. Two options change that; at their
 defaults Hangar behaves as it did before they came:
 
-- `PlayersMayChooseLoadPlace` (default on). Off: `!hangar load <grid> true` is refused and the
-  default mode decides for everyone.
+- `PlayersMayChooseLoadPlace` (default on). Off: `!hangar load <grid> true` is refused, the
+  default mode decides for everyone and `!hangar help` doesn't mention the `true`.
 - `LoadClearOfGridSpheres` (default off). On: a grid loaded at its original position, however
   far that is from the player, must also stay clear of other grids' bounding spheres. When its
   sphere would meet one, on any cluster node, it goes to the nearest spot clear of all of them

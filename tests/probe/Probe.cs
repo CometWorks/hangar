@@ -15,6 +15,7 @@ using Sandbox.Game.Entities.Blocks;
 using Sandbox.Game.Entities.Cube;
 using Sandbox.Game.World;
 using Sandbox.ModAPI;
+using SpaceEngineers.Game.Entities.Blocks;
 using VRage;
 using VRage.Game;
 using VRage.Game.Entity;
@@ -711,6 +712,36 @@ public sealed class ProbeCommands : CommandModule
         var grid = Named(name).First();
         grid.RazeBlock(grid.GetBlocks().Last().Position);
         return "Probe grind: done";
+    }
+
+    private static IEnumerable<MyLandingGear> GearsOf(string name) =>
+        Named(name).First().GetFatBlocks().OfType<MyLandingGear>().OrderBy(g => g.Position.X);
+
+    [Command(
+        "gears",
+        "AutoLock and lock mode of the landing gears of the biggest grid of this name."
+    )]
+    [Permission(MyPromoteLevel.Admin)]
+    public string Gears(string name) =>
+        "Probe gears: "
+        + string.Join(" ", GearsOf(name).Select(g => $"autolock={g.AutoLock} mode={g.LockMode}"));
+
+    [Command("autolock", "Sets AutoLock on the landing gears of the biggest grid of this name.")]
+    [Permission(MyPromoteLevel.Admin)]
+    public string AutoLock(string name, bool on)
+    {
+        foreach (var gear in GearsOf(name))
+            ((SpaceEngineers.Game.ModAPI.Ingame.IMyLandingGear)gear).AutoLock = on;
+        return "Probe autolock: done";
+    }
+
+    [Command("lockgears", "Locks the landing gears of the biggest grid of this name.")]
+    [Permission(MyPromoteLevel.Admin)]
+    public string LockGears(string name)
+    {
+        foreach (var gear in GearsOf(name))
+            ((SpaceEngineers.Game.ModAPI.Ingame.IMyLandingGear)gear).Lock();
+        return "Probe lockgears: done";
     }
 
     [Command("patched", "The game methods Hangar's Harmony patches are on.")]
