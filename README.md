@@ -182,7 +182,7 @@ single build:
 dotnet build Hangar.sln -p:MagnetarData=$HOME/.config/Magnetar/Magnetar
 ```
 
-`Hangar.xml` is the MagnetarHub metadata file for server-side publication.
+`Hangar.xml` is the Magnetar Hub metadata file for server-side publication.
 
 ## Tests
 
