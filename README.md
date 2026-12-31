@@ -105,8 +105,10 @@ entry a ship:
 
 A safe zone is never in the way of a load and doesn't move a grid by itself. When something else
 makes the grid move aside, the free spot may be in a zone the grid reaches into at its first
-spot, but not in any other zone. Whether the zone allows the player to build or land there isn't
-checked.
+spot. It stays out of every other zone when the load keeps clear of bounding spheres or ignores
+terrain. Any other load, such as a ship's near the player, uses the game's own search, which
+then allows all zones. A grid that starts outside every zone isn't moved into one. Whether the
+zone allows the player to build or land there isn't checked.
 
 Whatever the options, a load never puts a grid inside another grid. Each block is checked
 against the grids of the node that loads it, and against the bounding spheres of the grids on
