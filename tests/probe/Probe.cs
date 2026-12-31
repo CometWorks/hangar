@@ -16,6 +16,8 @@ using Sandbox.Game.Entities.Cube;
 using Sandbox.Game.World;
 using Sandbox.ModAPI;
 using SpaceEngineers.Game.Entities.Blocks;
+using SpaceEngineers.Game.Entities.Blocks.SafeZone;
+using SpaceEngineers.Game.EntityComponents.Blocks;
 using VRage;
 using VRage.Game;
 using VRage.Game.Entity;
@@ -450,6 +452,52 @@ public sealed class ProbeCommands : CommandModule
         Zones.Clear();
         return "Probe unzone: done";
     }
+
+    [Command(
+        "zoneblock",
+        "Switches the zone of a grid's safe zone block as its terminal does: on (it starts up), off, "
+            + "now (skips the start-up time), powerless or powered (the grid's batteries), or state."
+    )]
+    [Permission(MyPromoteLevel.Admin)]
+    public string ZoneBlock(string name, string what = "state")
+    {
+        var grid = Named(name).FirstOrDefault();
+        var block = grid?.GetFatBlocks<MySafeZoneBlock>().FirstOrDefault();
+        if (block == null)
+            return "Probe zoneblock: none";
+
+        var api = (SpaceEngineers.Game.ModAPI.IMySafeZoneBlock)block;
+        var manager = block.Components.Get<MySafeZoneComponent>();
+        var kind = typeof(MySafeZoneComponent);
+        switch (what)
+        {
+            // Not EnableSafeZone: that one wants the player who asked as the event's sender
+            case "on":
+                kind.GetField("m_timeLeft", Any).SetValue(manager, TimeSpan.FromHours(1));
+                kind.GetMethod("SafeZoneCreate_Server", Any)
+                    .Invoke(manager, new object[] { false });
+                break;
+            case "off":
+                kind.GetMethod("SafeZoneRemove_Server", Any).Invoke(manager, null);
+                break;
+            case "now":
+                kind.GetMethod("UpdateSafeZoneEnabled", Any)
+                    .Invoke(manager, new object[] { ZoneOf(manager), true });
+                break;
+            case "powerless":
+            case "powered":
+                foreach (var battery in grid.GetFatBlocks<MyBatteryBlock>())
+                    battery.Enabled = what == "powered";
+                break;
+        }
+        var zone = ZoneOf(manager);
+        return $"Probe zoneblock: switch={api.IsSafeZoneEnabled()} zone={zone?.Enabled ?? false} working={block.IsWorking}";
+    }
+
+    private static MySafeZone ZoneOf(MySafeZoneComponent manager) =>
+        MyEntities.TryGetEntityById(manager.SafeZoneEntityId, out var entity)
+            ? entity as MySafeZone
+            : null;
 
     private static readonly List<IMyVoxelMap> Asteroids = new List<IMyVoxelMap>();
 

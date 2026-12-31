@@ -16,8 +16,9 @@ public static class HangarHooks
     public static Func<long, string, string, int, string> BeforeLoad;
 
     // Stores grids for a player who may be elsewhere or offline, and removes them from the world,
-    // with no cooldown, ownership or safe zone rule, and without starting their cooldown. The entry
-    // records the admin safe zone at zoneAt. Full: the player has no free slot, nothing changed.
+    // with no cooldown, ownership or safe zone rule (its own zone may be on), and without starting
+    // their cooldown. The entry records the admin safe zone at zoneAt. Full: the player has no free
+    // slot, nothing changed.
     public static (bool Stored, bool Full, string Error) Store(
         ulong steamId,
         string ownerName,
