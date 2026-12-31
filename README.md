@@ -68,6 +68,14 @@ remote-controlled ship. Enemies are as the game reckons them, so two players wit
 are enemies. Only a player's own save is checked, not the `Store` hooks, and in a
 cluster only the players on the node the grid is on.
 
+A player can't store a grid while its own safe zone is on. `!hangar save` and `!hangar undo` are
+refused while the zone of a safe zone block is switched on, on any of the grids that would go into
+the hangar: subgrids too, and docked grids with `IncludeConnectedGrids`. The reply names the grid
+and the block. The switch in the block's terminal counts, so a zone that is still starting up is on
+too. Once the player switches it off, or the game does because the block ran out of zone chips or
+power, the grid can be stored. A ship or a station that is merely inside a zone is stored as
+usual. The `Store` hooks don't check this. The rule has no option.
+
 `DefaultLoadMode` says where a loaded grid comes back, `NearPlayer` or `OriginalPosition`. By
 default it is in front of the player, and players may ask for that with
 `!hangar load <grid> true` in the other mode as well. Two options change that; at their
@@ -79,9 +87,8 @@ defaults Hangar behaves as it did before they came:
   far that is from the player, must also stay clear of other grids' bounding spheres. When its
   sphere would meet one, on any cluster node, it goes to the nearest spot clear of all of them
   and of the terrain, within 10 km, and the reply says how far it moved. So a ship stored from
-  inside a station's shipyard comes back outside the station. A grid saved inside a safe zone
-  may stay in one; any other stays out of them. Off, it is moved aside only when its box hits
-  something. `AdminSafeZonesOnly` places grids its own way and doesn't use this.
+  inside a station's shipyard comes back outside the station. Off, it is moved aside only when
+  its box hits something. `AdminSafeZonesOnly` places grids its own way and doesn't use this.
 
 Bases and ships have options of their own. An entry with a static grid is a base, any other
 entry a ship:
@@ -95,6 +102,11 @@ entry a ship:
   loaded at its original position comes back exactly there, and is never moved to a free spot.
   When another grid is in the way the load is refused, the player is told why and the entry
   stays. So by default a base comes back exactly where it was saved, and a ship moves aside.
+
+A safe zone is never in the way of a load and doesn't move a grid by itself. When something else
+makes the grid move aside, the free spot may be in a zone the grid reaches into at its first
+spot, but not in any other zone. Whether the zone allows the player to build or land there isn't
+checked.
 
 Whatever the options, a load never puts a grid inside another grid. Each block is checked
 against the grids of the node that loads it, and against the bounding spheres of the grids on
@@ -122,12 +134,12 @@ gets it as the reply.
 They can also store grids for a player who didn't ask, with `HangarHooks.Store`. It takes the
 player's Steam id and name, the grids and a point: the entry records the admin safe zone at
 that point. The grids leave the world whatever `RemoveOriginalOnSave` says. The save cooldown,
-majority ownership and `AdminSafeZonesOnly` don't apply and the cooldown doesn't start, but the
-slot limit and an entry's block and PCU limits do. The result says whether it was stored,
-whether the player has no free slot, and any other reason. `HangarHooks.StoreAsync` does the
-same without blocking the game thread, and `HangarHooks.StoreOverLimitAsync` also takes a slot
-past the limit, for grids the server moves out of the way: the player can't save again until
-they are back under it.
+majority ownership, `AdminSafeZonesOnly` and the check for a safe zone that is on don't apply,
+and the cooldown doesn't start, but the slot limit and an entry's block and PCU limits do. The
+result says whether it was stored, whether the player has no free slot, and any other reason.
+`HangarHooks.StoreAsync` does the same without blocking the game thread, and
+`HangarHooks.StoreOverLimitAsync` also takes a slot past the limit, for grids the server moves
+out of the way: the player can't save again until they are back under it.
 
 For automatic moves through `StoreOverLimitAsync`, pass the entire logical group. The
 physical and mechanical groups must contain exactly the same grids. Hangar refuses a ship
@@ -216,6 +228,9 @@ What it covers:
   (`test_commands.py`)
 - Stored grids, cooldowns and config across a server restart, and a broken config file
   (`test_restart.py`)
+- Safe zone blocks: a station refused while its zone is starting or on and stored once it is off,
+  docked ships with and without the station, the undo, the `Store` hook, and loads at the edge of
+  a zone and inside one (`test_safe_zone_block.py`)
 - Two cluster nodes sharing one storage: entries, slot limit and cooldown across nodes,
   and a node with legacy standalone entries (`test_cluster.py`)
 - Admin safe zones only: saving and loading outside a zone, a grid back in its own zone

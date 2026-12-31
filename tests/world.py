@@ -207,6 +207,24 @@ def geared_ship() -> str:
     )
 
 
+def zone_parts() -> str:
+    """A powered safe zone block, its zone off, to go behind armor at (0, 0, 0) and (1, 0, 0)"""
+    return (
+        armor([(0, 0, 1), (1, 0, 1), (0, 0, 2), (1, 0, 2)])
+        + block(
+            "BatteryBlock",
+            "LargeBlockBatteryBlock",
+            (0, 0, 3),
+            extra="<CurrentStoredPower>3</CurrentStoredPower>",
+        )
+        + block("SafeZoneBlock", "SafeZoneBlock", (0, 1, 0))
+    )
+
+
+def zone_station() -> str:
+    return armor(row(2)) + zone_parts()
+
+
 def rotor_base() -> str:
     """Armor and a rotor base; the probe builds its head, a grid of its own"""
     return armor(row(3)) + block(

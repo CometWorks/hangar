@@ -14,6 +14,8 @@ using Sandbox.Game.Entities;
 using Sandbox.Game.Entities.Character;
 using Sandbox.Game.World;
 using Sandbox.ModAPI;
+using SpaceEngineers.Game.Entities.Blocks.SafeZone;
+using SpaceEngineers.Game.ModAPI;
 using VRage;
 using VRage.Game;
 using VRage.Game.Entity;
@@ -474,6 +476,9 @@ public sealed class HangarStorage
             return null;
         }
 
+        if (SafeZoneOn(grids, out error))
+            return null;
+
         var bounds = BoundingBoxD.CreateInvalid();
         foreach (var grid in grids)
             bounds.Include(grid.PositionComp.WorldAABB);
@@ -495,6 +500,22 @@ public sealed class HangarStorage
         if (snapshot != null)
             snapshot.PlayerRules = true;
         return snapshot;
+    }
+
+    // Whether a safe zone block on the grids has its zone switched on: no player takes a protected
+    // station out of the world. The switch counts, as the terminal shows it, so a zone that is still
+    // starting or waits for power does too; the game switches it off itself when the block runs out
+    // of zone chips or power. A zone the grids are merely inside of doesn't count.
+    private static bool SafeZoneOn(IEnumerable<MyCubeGrid> grids, out string error)
+    {
+        var block = grids
+            .SelectMany(grid => grid.GetFatBlocks<MySafeZoneBlock>())
+            .FirstOrDefault(zone => ((IMySafeZoneBlock)zone).IsSafeZoneEnabled());
+        error =
+            block == null
+                ? null
+                : $"{block.CubeGrid.DisplayName} can't go into the hangar while its safe zone is on. Turn it off at the block \"{block.CustomName}\", then try again.";
+        return block != null;
     }
 
     // Whether an online enemy player is within EnemyBlocksSaveKilometers of the grids' sphere.
@@ -1275,7 +1296,9 @@ public sealed class HangarStorage
                     return;
                 }
 
-                var snapshot = TakeSnapshot(steamId, ownerName, grids, null, out error);
+                var snapshot = SafeZoneOn(grids, out error)
+                    ? null
+                    : TakeSnapshot(steamId, ownerName, grids, null, out error);
                 if (snapshot == null || !StoresInFlight.Take(snapshot.Grids, out error))
                 {
                     Finish(steamId, reply, error, null);
@@ -1500,7 +1523,7 @@ public sealed class HangarStorage
 
     // Leaves the grids where they are when nothing is in the way, otherwise moves them all to a
     // free spot nearby that the game's spawn search finds. False when it finds none. That search
-    // skips safe zones unless inZone allows them.
+    // skips safe zones, unless the grids are in one already or inZone allows them.
     private static bool TryMoveToFreeSpace(
         IReadOnlyList<MyObjectBuilder_CubeGrid> grids,
         bool inZone
@@ -1515,7 +1538,7 @@ public sealed class HangarStorage
             (float)sphere.Radius,
             maxTestCount: 50,
             testsPerDistance: 10,
-            allowSafezones: inZone
+            allowSafezones: inZone || ZonesAt(sphere).Count > 0
         );
         if (free == null)
             return false;
@@ -1526,8 +1549,9 @@ public sealed class HangarStorage
 
     // Leaves the grids where they are when their bounding sphere meets no other grid's and their
     // boxes hit nothing, as in IsObstructed, otherwise moves them all to the nearest spot clear of
-    // the spheres and of whatever else is there, terrain too unless ignoreTerrain. Safe zones only
-    // count when the grids weren't in one. False when there is no such spot within FreeSpotReach.
+    // the spheres and of whatever else is there, terrain too unless ignoreTerrain. A safe zone they
+    // reach into where they are is not in the way; they stay out of any other. False when there is
+    // no such spot within FreeSpotReach.
     private static bool TryMoveClearOfGrids(
         IReadOnlyList<MyObjectBuilder_CubeGrid> grids,
         IReadOnlyList<BoundingSphereD> others,
@@ -1550,9 +1574,7 @@ public sealed class HangarStorage
             return true;
 
         var center = ship.Center;
-        var inZone = MySessionComponentSafeZones.SafeZones.Any(zone =>
-            zone.Enabled && !zone.MarkedForClose && zone.Contains(center)
-        );
+        var zones = ZonesAt(ship);
         // Further out each round, for the terrain and the rest the spheres don't know about
         for (var start = 0.0; start < FreeSpotReach; start = Math.Max(2 * ship.Radius, start * 2))
         {
@@ -1561,7 +1583,7 @@ public sealed class HangarStorage
                 moved = Vector3D.Distance(spot, center);
                 if (moved > FreeSpotReach)
                     break;
-                if (!IsFree(spot, ship.Radius, inZone, ignoreTerrain))
+                if (!IsFree(spot, ship.Radius, zones, ignoreTerrain))
                     continue;
 
                 Shift(grids, spot - center);
@@ -1576,7 +1598,7 @@ public sealed class HangarStorage
     private static bool IsFree(
         Vector3D center,
         double radius,
-        bool allowSafezones,
+        ICollection<MySafeZone> zones,
         bool ignoreTerrain
     )
     {
@@ -1596,8 +1618,9 @@ public sealed class HangarStorage
                 shape,
                 ref center,
                 ref rotation,
-                entity => ignoreTerrain && entity is MyVoxelBase,
-                allowSafezones: allowSafezones
+                entity =>
+                    ignoreTerrain && entity is MyVoxelBase
+                    || entity is MySafeZone zone && zones.Contains(zone)
             );
         }
         finally
@@ -1605,6 +1628,16 @@ public sealed class HangarStorage
             shape.RemoveReference();
         }
     }
+
+    // The safe zones that are on and that the sphere reaches into
+    private static List<MySafeZone> ZonesAt(BoundingSphereD sphere) =>
+        MySessionComponentSafeZones
+            .SafeZones.Where(zone =>
+                zone.Enabled
+                && !zone.MarkedForClose
+                && !zone.Contains(sphere, ContainmentType.Disjoint)
+            )
+            .ToList();
 
     // Pulls the grids toward the center of a sphere zone until their bounds fit in it, if they can
     private static void MoveInside(MySafeZone zone, IReadOnlyList<MyObjectBuilder_CubeGrid> grids)

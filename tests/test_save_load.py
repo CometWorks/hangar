@@ -226,15 +226,17 @@ def test_rotor_head_is_saved_and_loaded_with_its_base(game):
 
 
 def dock(game, name: str) -> None:
-    """A static dock with a ship locked to its connector. The game refuses a
+    game.paste(name, world.dock(), static=True)
+    dock_ship(game, name, name + " ship")
+
+
+def dock_ship(game, name: str, ship: str) -> None:
+    """Locks a ship to the connector of this static dock. The game refuses a
     paste touching another grid, so the ship comes a cell away and the probe
     moves it in."""
-    game.paste(name, world.dock(), static=True)
     dx, dy, dz = world.DOCKED_OFFSET
-    game.paste(name + " ship", world.docked_ship(), offset=(dx + 2.5, dy, dz - 30.0))
-    assert game.a.probe("move", f'"{name} ship"', -2.5, 0, 0).startswith(
-        "Probe move: pos="
-    )
+    game.paste(ship, world.docked_ship(), offset=(dx + 2.5, dy, dz - 30.0))
+    assert game.a.probe("move", f'"{ship}"', -2.5, 0, 0).startswith("Probe move: pos=")
     reply = game.a.probe("connect", f'"{name}"')
     assert reply == "Probe connect: status=Connected", reply
     assert game.grid(name)["group"] == 2
