@@ -12,12 +12,17 @@ namespace ServerPlugin;
 public abstract class HangarCommandModule : CommandModule
 {
     // The reply comes when Hangar's storage answered, which in a cluster runs off the game thread
-    private Action<string> Replier()
+    private HangarReply Replier()
     {
         var context = Context;
-        return text =>
+        var screen = HangarScreen.Current;
+        return (text, done) =>
         {
-            if (!string.IsNullOrEmpty(text))
+            if (string.IsNullOrEmpty(text))
+                return;
+            if (screen != null)
+                screen.Answer(text, done);
+            else
                 context.Respond(text);
         };
     }
@@ -40,14 +45,22 @@ public abstract class HangarCommandModule : CommandModule
             return new[] { error };
 
         var reply = LinesReplier();
+        var screen = HangarScreen.Current;
         plugin.Storage.ListPlayerEntries(
             steamId,
             (entries, failure) =>
+            {
+                if (screen != null && failure == null)
+                {
+                    screen.AnswerList(entries, plugin.PluginConfig);
+                    return;
+                }
                 reply(
                     failure != null ? new[] { failure }
                     : entries.Count == 0 ? new[] { "Your hangar is empty." }
                     : entries.Select((entry, index) => plugin.Storage.Describe(entry, index + 1))
-                )
+                );
+            }
         );
         return Array.Empty<string>();
     }
@@ -60,20 +73,27 @@ public abstract class HangarCommandModule : CommandModule
             return new[] { error };
 
         var reply = LinesReplier();
+        var screen = HangarScreen.Current;
         plugin.Storage.ListPlayerEntries(
             steamId,
             (entries, failure) =>
-                reply(
-                    failure != null ? new[] { failure }
-                    : HangarStorage.TryResolvePlayerEntry(
+            {
+                if (failure != null)
+                    reply(new[] { failure });
+                else if (
+                    !HangarStorage.TryResolvePlayerEntry(
                         entries,
                         selector,
                         out var entry,
                         out var why
                     )
-                        ? plugin.Storage.DescribeDetails(entry)
-                    : new[] { why }
                 )
+                    reply(new[] { why });
+                else if (screen != null)
+                    screen.AnswerInfo(entry);
+                else
+                    reply(plugin.Storage.DescribeDetails(entry));
+            }
         );
         return Array.Empty<string>();
     }
@@ -309,7 +329,7 @@ public abstract class HangarCommandModule : CommandModule
         plugin.Storage.ReleaseClaims(
             steamId,
             entryId.Trim(),
-            console ? (Action<string>)(t => text = t) : Replier(),
+            console ? (t, _) => text = t : Replier(),
             console
         );
         return text;

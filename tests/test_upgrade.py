@@ -100,7 +100,7 @@ def stopped():
 
 def test_standalone_data_of_the_released_version():
     session.stop_all()
-    session.prepare(SERVER)
+    session.prepare(SERVER, mod=False)
     pairs = [(CLIENT_A, SERVER), (CLIENT_B, SERVER)]
 
     # The released version writes the data
@@ -149,7 +149,7 @@ def test_cluster_directory_of_the_released_version():
     if rig.SHARED.exists():
         shutil.rmtree(rig.SHARED)
     for node in NODES:
-        session.prepare(node)
+        session.prepare(node, mod=False)
     old, new = NODES
     pairs = [(CLIENT_A, old), (CLIENT_A2, new)]
 

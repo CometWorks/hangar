@@ -181,7 +181,7 @@ def game():
 @pytest.fixture(autouse=True)
 def fresh(request):
     """An empty hangar, the base config and a new spot for player A"""
-    if request.module.__name__ in ("test_cluster", "test_upgrade"):
+    if request.module.__name__ in ("test_cluster", "test_protocol", "test_upgrade"):
         yield
         return
     game = request.getfixturevalue("game")

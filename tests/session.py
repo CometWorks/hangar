@@ -139,10 +139,15 @@ def players_by_steam_id() -> dict[int, tuple[int, str]]:
     }
 
 
-def prepare(server: rig.Server = SERVER) -> None:
-    """A fresh world and the server's configs. The server starts with no
-    Hangar config and no stored grids."""
-    world.prepare(rig.EMPTY_WORLD, server.world, players_by_steam_id())
+def prepare(server: rig.Server = SERVER, mod: bool = True) -> None:
+    """A fresh world, with the Hangar mod or without, and the server's configs.
+    The server starts with no Hangar config and no stored grids."""
+    world.prepare(
+        rig.EMPTY_WORLD,
+        server.world,
+        players_by_steam_id(),
+        (rig.MOD_ID,) if mod else (),
+    )
     server.prepare([CLIENT_A.steam_id])
     server.plugin_cfg.unlink(missing_ok=True)
     (server.root / "sites").unlink(missing_ok=True)

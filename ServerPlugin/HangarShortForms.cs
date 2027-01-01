@@ -42,7 +42,7 @@ public abstract class HangarForwardModule : CommandModule, ICommandResponder
     public void Send(in CommandReply reply, in CommandCaller caller) => Context.Respond(reply);
 
     // The dispatcher has taken the quotes off already
-    private static string Quote(string word) =>
+    internal static string Quote(string word) =>
         "\"" + word.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 }
 

@@ -26,10 +26,9 @@
 
         With the !hangar (!h) chat commands players can save the grid they are looking
         at or one named explicitly, list their stored grids with block and PCU
-        summaries, view detailed grid info, load a grid back into the world near
-        themselves or at its original position (moved aside if something took the
-        spot), and delete entries; admins can toggle
-        the plugin and check its status.
+        summaries, view detailed grid info, load a grid near themselves or at its
+        original position, and delete entries. The optional Hangar mod adds a screen
+        for this, opened with /hangar.
 
         Configurable options include per-player slot limits, save cooldowns, block and
         PCU caps per entry, optional inclusion of connected subgrids, ownership

@@ -97,6 +97,7 @@ public class Plugin : IPlugin, ICommonPlugin
     {
         try
         {
+            HangarScreen.Dispose();
             if (_initialized)
             {
                 Log.Debug("Disposing");
@@ -122,6 +123,9 @@ public class Plugin : IPlugin, ICommonPlugin
 
     public void Update()
     {
+        // Also when Hangar is disabled or its storage failed: the screen says so, as the commands do
+        HangarScreen.Listen();
+
         if (_failed)
             return;
 

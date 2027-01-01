@@ -31,6 +31,8 @@ Paths, all overridable by environment variables:
     HG_REMOTE_REPO           Remote plugin working copy
     HG_RELEASED_REPO         checkout of the released Hangar version, for test_upgrade.py
     HG_DIRECT_TRANSPORT_REPO DirectTransport working copy
+    HG_RENDER                resolution client A draws at, as 1280x720; it draws
+                             nothing without, which costs less memory
 
 The servers and the clients download hub plugins from GitHub. On a machine
 GitHub's API rate limits, export PULSAR_GITHUB_TOKEN: Pulsar and Magnetar read
@@ -85,9 +87,22 @@ SHARED = TEST_ROOT / f"{TASK}-shared"
 HANGAR_ID = "17C928CE-4645-4E1B-9365-C3C46BFE061D"
 PROBE_ID = "13666DED-480B-470C-9102-40AC2320280D"
 
+# The Hangar mod of this working copy, under a made-up Workshop id
+MOD = REPO / "Mod"
+MOD_ID = 3451000001
+
 # Measured RSS (testing/parallel-test-work/README.md); the server is a guess
 CLIENT_GIB = 3.7
+RENDER_GIB = 6.0
 SERVER_GIB = 4.0
+
+
+def link_mod(data: Path) -> None:
+    """Puts the mod where the game looks for a Workshop mod it didn't download"""
+    link = data / "Mods" / f"{MOD_ID}.sbm"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.unlink(missing_ok=True)
+    link.symlink_to(MOD, target_is_directory=True)
 
 
 def _claim_slot() -> dict[str, int]:
@@ -276,6 +291,7 @@ class Server:
         )
         admins_xml = "".join(f"<unsignedLong>{a}</unsignedLong>" for a in admins)
         self.data.mkdir(parents=True, exist_ok=True)
+        link_mod(self.data)
         (self.data / "SpaceEngineers-Dedicated.cfg").write_text(
             '<?xml version="1.0" encoding="utf-8"?>\n'
             '<MyConfigDedicated xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" '
@@ -362,6 +378,8 @@ class Client:
     def __init__(self, index: int, name: str, steam_id: int | None = None):
         self.index = index
         self.name = name
+        # Draws frames of this size, for screenshots; None draws none
+        self.resolution = os.environ.get("HG_RENDER") if index == 1 else None
         self.pulsar = TEST_ROOT / f"{TASK}-c{index}"
         self.launcher = self.pulsar / "Interim.bin"
         self.appdata = TEST_ROOT / f"{TASK}-c{index}-data"
@@ -392,10 +410,10 @@ class Client:
             "--quality",
             "minimal",
             "--resolution",
-            "640x480",
+            self.resolution or "640x480",
             "--no-audio",
             "--headless",
-            "--no-render",
+            *([] if self.resolution else ["--no-render"]),
             "--connect",
             f"127.0.0.1:{server_port}",
         ]
@@ -424,6 +442,7 @@ class Client:
             },
         )
         self.appdata.mkdir(parents=True, exist_ok=True)
+        link_mod(self.appdata)
         (self.appdata / "Remote.cfg").write_text(
             '<?xml version="1.0" encoding="utf-8"?>\n'
             "<PluginConfig><Enabled>true</Enabled><ListenIP>127.0.0.1</ListenIP>"
@@ -449,11 +468,11 @@ class Client:
         self.log.unlink(missing_ok=True)
         start_process(
             [self.launcher, *self.args(server_port)],
-            CLIENT_GIB,
+            RENDER_GIB if self.resolution else CLIENT_GIB,
             self.pulsar,
             self.launch_log,
             self.pid_file,
-            {"PULSAR_NO_RENDER": "true"},
+            {} if self.resolution else {"PULSAR_NO_RENDER": "true"},
         )
 
     def stop(self) -> None:
