@@ -128,7 +128,9 @@ when undo is on.
 
 `!h` is short for `!hangar`, and `!hanger`, a common misspelling, works too. Both run the `!hangar`
 command of the same name and follow the rules of `!hangar`: the same ranks, and the same command
-rules of other plugins such as Essentials. `!hangar help` has the list of commands.
+rules of other plugins such as Essentials. A rule on the short form itself counts too, so a server
+that allows only listed commands has to allow both, for example `hangar` and `h`. `!hangar help`
+has the list of commands.
 
 Other server plugins can check or charge for a load through
 `ServerPlugin.HangarHooks.BeforeLoad`, which they set by reflection. Hangar calls it once
