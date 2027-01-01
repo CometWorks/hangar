@@ -11,6 +11,7 @@ import shutil
 import sys
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -48,21 +49,35 @@ class Player:
 
     # --- chat ----------------------------------------------------------------
 
-    def _chat(self) -> list[tuple]:
-        # The plugins' replies are in the HUD chat list on a host with a GPU, and
-        # in Remote's log of the received chat on one without (llvmpipe only),
-        # where the HUD list stays empty.
+    def _chat(self) -> tuple[list[tuple], list[tuple]]:
+        """The chat this client received and its HUD chat list, oldest first"""
+        # Neither has it all. Command replies are ordinary chat, which the HUD
+        # list only takes on a client with Steam. Hangar's own messages, like
+        # the one for a blocked command, are scripted chat and only in the HUD.
         chat = self.api.get_chat_messages()
-        if hud := chat.get("hud"):
-            return [(m.get("sender"), m.get("text"), m.get("timestamp")) for m in hud]
-        messages = chat.get("messages") or []
-        return [(m.get("Sender"), m.get("Text"), m.get("Sequence")) for m in messages]
+        return (
+            [
+                (m.get("Sender"), m.get("Text"), m.get("Sequence"))
+                for m in chat.get("messages") or []
+            ],
+            [
+                (m.get("sender"), m.get("text"), m.get("timestamp"))
+                for m in chat.get("hud") or []
+            ],
+        )
 
     def mark(self) -> set:
-        return set(self._chat())
+        received, hud = self._chat()
+        return {*received, *hud}
 
     def chat_since(self, before: set) -> list[tuple[str, str]]:
-        return [(s, t) for s, t, ts in self._chat() if (s, t, ts) not in before]
+        """The new messages, each once, also those in both lists"""
+        received, hud = (
+            [(s, t) for s, t, ts in messages if (s, t, ts) not in before]
+            for messages in self._chat()
+        )
+        only_hud = Counter(hud) - Counter(received)
+        return received + list(only_hud.elements())
 
     def command(self, text: str, timeout: float = REPLY_TIMEOUT_S) -> str:
         """Sends a chat command and returns its reply. A reply of several

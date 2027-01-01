@@ -252,6 +252,7 @@ def test_players_see_only_their_own_hangar(game):
 )
 def test_other_hangar_commands_are_blocked(game, command):
     assert game.b.command(command) == VANILLA_BLOCKED
+    assert game.b.hangar("list") == "Your hangar is empty."
 
 
 def test_blocked_roots_are_configurable(game):
