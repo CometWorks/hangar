@@ -1,4 +1,4 @@
-"""The !hangar and !h chat commands: what they answer, who may use them, how
+"""The !hangar, !h and !hanger chat commands: what they answer, who may use them, how
 entries are picked, bad input, two players' hangars, and the blocking of other
 hangar commands. Player A is an administrator, player B has no rights."""
 
@@ -287,10 +287,12 @@ def test_the_short_forms_run_every_hangar_command(game, root):
     assert a.command(f'!{root} info "Alpha ONE"') == a.hangar("info 1")
     assert a.command(f"!{root} load 1 true") == "Loaded Alpha one from hangar."
     assert a.command(f"!{root} undo") == a.hangar("undo")
-    for command in ("remove", "delete"):
-        saved_id(a.command(f"!{root} save Alpha one"))
-        assert a.command(f"!{root} {command} 1") == "Removed Alpha one from hangar."
-        game.paste("Alpha one")
+    saved_id(a.command(f"!{root} save Alpha one"))
+    assert a.command(f"!{root} remove 1") == "Removed Alpha one from hangar."
+    # Ends with no grid in the world: the next test's save by name could take it
+    game.paste("Alpha one")
+    saved_id(a.command(f"!{root} save Alpha one"))
+    assert a.command(f"!{root} delete 1") == "Removed Alpha one from hangar."
     assert a.command(f"!{root} status") == a.hangar("status")
     for command in ("nosuch", "remove", "info 9", 'info "a \\" b"'):
         assert a.command(f"!{root} {command}") == a.hangar(command)
