@@ -111,7 +111,7 @@ def test_ship_and_zoneless_station_inside_a_zone_are_saved(game):
 
 def test_store_hook_takes_a_station_with_its_zone_on(game):
     """A plugin's own transfer is not a player's save"""
-    name = "Zone hook"
+    name = "Zone station hook"
     station(game, name)
     zone_block(game, name, "on")
     zone_block(game, name, "now")
