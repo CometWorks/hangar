@@ -174,6 +174,12 @@ def test_admin_commands_need_an_admin(game, command):
     assert game.a.hangar("status").splitlines()[0] == "enabled: True"
 
 
+@pytest.mark.parametrize("command", ["status", "enable", "disable", "release 1 x"])
+def test_the_hanger_spelling_gives_no_extra_rights(game, command):
+    assert game.b.command(f"!hanger {command}") == NO_PERMISSION
+    assert game.a.hangar("status").splitlines()[0] == "enabled: True"
+
+
 def test_status(game):
     save_two(game)
     status = dict(line.split(": ", 1) for line in game.a.hangar("status").splitlines())
@@ -267,6 +273,25 @@ def test_own_commands_are_not_blocked(game):
     assert a.command("!hangar list") == "Your hangar is empty."
     assert a.command("!h list") == "Your hangar is empty."
     assert VANILLA_BLOCKED not in [t for _, t in a.chat_since(before)]
+
+
+def test_the_hanger_spelling_runs_every_hangar_command(game):
+    """!hanger answers as !hangar does, quotes and the placement flag included"""
+    a = game.a
+    assert a.command("!hanger") == "Your hangar is empty."
+    game.paste("Alpha one")
+    saved_id(a.command("!hanger save Alpha one"))
+    assert a.command("!hanger") == a.command("!hanger list") == a.hangar("list")
+    assert a.command('!hanger info "Alpha ONE"') == a.hangar("info 1")
+    assert a.command("!hanger load 1 true") == "Loaded Alpha one from hangar."
+    assert a.command("!hanger undo") == a.hangar("undo")
+    for command in ("remove", "delete"):
+        saved_id(a.command("!hanger save Alpha one"))
+        assert a.command(f"!hanger {command} 1") == "Removed Alpha one from hangar."
+        game.paste("Alpha one")
+    assert a.command("!hanger status") == a.hangar("status")
+    for command in ("nosuch", "remove", "info 9", 'info "a \\" b"'):
+        assert a.command(f"!hanger {command}") == a.hangar(command)
 
 
 def test_vanilla_grid_storage_is_patched(game):

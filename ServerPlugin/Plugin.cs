@@ -191,7 +191,12 @@ public class Plugin : IPlugin, ICommonPlugin
         try
         {
             var assembly = Assembly.GetExecutingAssembly();
-            ServerCommands.Register(assembly, typeof(HangarCommands), typeof(HangarShortCommands));
+            ServerCommands.Register(
+                assembly,
+                typeof(HangarCommands),
+                typeof(HangarShortCommands),
+                typeof(HangarMisspelling)
+            );
             if (_config.PlayersMayChooseLoadPlace)
                 ServerCommands.Register(
                     assembly,

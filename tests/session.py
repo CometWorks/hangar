@@ -68,6 +68,8 @@ class Player:
         """Sends a chat command and returns its reply. A reply of several
         messages comes back as their lines."""
         prefix = text.split()[0][1:]
+        if prefix == "hanger":
+            prefix = "hangar"  # which runs the command and signs the reply
         senders = {prefix, ROOT_TITLES.get(prefix, "Hangar")}
         before = self.mark()
         self.api.send_chat(text)
