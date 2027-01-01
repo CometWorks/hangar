@@ -195,6 +195,8 @@ data separately before enabling the plugin there.
 `Mod/` is a world mod with a screen for the grids a player has in the hangar. `/hangar` in chat
 opens it. The plugin works the same without the mod, and the chat commands stay available with it.
 
+![The Hangar screen](Docs/HangarScreen-list-1280x720.jpg)
+
 - The table lists what `!hangar list` does, and the panel next to it has the details from
   `!hangar info` for the selected grid.
 - Buttons load, remove and refresh, and undo the last load. The same actions are in the menu of a
