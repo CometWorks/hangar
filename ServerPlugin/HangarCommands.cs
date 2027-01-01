@@ -461,56 +461,10 @@ public sealed class HangarCommands : HangarCommandModule
     public string Disable() => DisablePlugin();
 }
 
-[CommandRoot("h", "Hangar", "Short alias for Hangar")]
-public sealed class HangarShortCommands : HangarCommandModule
-{
-    [Command("", "Lists stored grids")]
-    [Permission(MyPromoteLevel.None)]
-    public IEnumerable<string> ListDefault() => ListEntries();
-
-    [Command("list", "Lists stored grids")]
-    [Permission(MyPromoteLevel.None)]
-    public IEnumerable<string> List() => ListEntries();
-
-    [Command("info", "Shows one stored grid")]
-    [Permission(MyPromoteLevel.None)]
-    public IEnumerable<string> Info(params string[] selector) =>
-        EntryInfo(string.Join(" ", selector));
-
-    [Command("save", "Saves the looked-at grid or a named grid")]
-    [Permission(MyPromoteLevel.None)]
-    public string Save(params string[] gridNameOrEntityId) =>
-        SaveEntry(string.Join(" ", gridNameOrEntityId ?? Array.Empty<string>()));
-
-    [Command("load", "Loads one stored grid")]
-    [Permission(MyPromoteLevel.None)]
-    public string Load(params string[] selector) => LoadEntry(selector);
-
-    [Command("undo", "Puts the base of your latest load back into the hangar, where it was saved")]
-    [Permission(MyPromoteLevel.None)]
-    public string Undo() => UndoLoad();
-
-    [Command("remove", "Deletes one stored grid")]
-    [Permission(MyPromoteLevel.None)]
-    public string Remove(string selector, params string[] more) => RemoveEntry(selector, more);
-
-    [Command("delete", "Deletes one stored grid")]
-    [Permission(MyPromoteLevel.None)]
-    public string Delete(string selector, params string[] more) => RemoveEntry(selector, more);
-}
-
 // Registered over the load commands above while PlayersMayChooseLoadPlace is on, so the help
 // offers the near-player load only where it works. See Plugin.RegisterCommands.
 [CommandRoot("hangar", "Hangar", "Save and load player grids from Quasar-managed storage")]
 public sealed class HangarLoadPlaceCommands : HangarCommandModule
-{
-    [Command("load", "Loads one stored grid. Add true to force near-player placement")]
-    [Permission(MyPromoteLevel.None)]
-    public string Load(params string[] selector) => LoadEntry(selector);
-}
-
-[CommandRoot("h", "Hangar", "Short alias for Hangar")]
-public sealed class HangarShortLoadPlaceCommands : HangarCommandModule
 {
     [Command("load", "Loads one stored grid. Add true to force near-player placement")]
     [Permission(MyPromoteLevel.None)]

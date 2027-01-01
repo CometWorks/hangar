@@ -126,9 +126,9 @@ while all grids of the load are still on the node the player is on and haven't s
 The first base each player loads after a server start ends with a reminder of the command,
 when undo is on.
 
-`!hanger`, a common misspelling, runs the `!hangar` command of the same name, with the same rights.
-A rule that denies a `!hangar` command, such as one of the Essentials plugin, denies it in this
-spelling too. `!hangar help` has the list of commands.
+`!h` is short for `!hangar`, and `!hanger`, a common misspelling, works too. Both run the `!hangar`
+command of the same name and follow the rules of `!hangar`: the same ranks, and the same command
+rules of other plugins such as Essentials. `!hangar help` has the list of commands.
 
 Other server plugins can check or charge for a load through
 `ServerPlugin.HangarHooks.BeforeLoad`, which they set by reflection. Hangar calls it once
