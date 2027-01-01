@@ -1,4 +1,4 @@
-"""The !hangar and !h chat commands: what they answer, who may use them, how
+"""The !hangar, !h and !hanger chat commands: what they answer, who may use them, how
 entries are picked, bad input, two players' hangars, and the blocking of other
 hangar commands. Player A is an administrator, player B has no rights."""
 
@@ -174,6 +174,13 @@ def test_admin_commands_need_an_admin(game, command):
     assert game.a.hangar("status").splitlines()[0] == "enabled: True"
 
 
+@pytest.mark.parametrize("root", ["h", "hanger"])
+@pytest.mark.parametrize("command", ["status", "enable", "disable", "release 1 x"])
+def test_the_short_forms_give_no_extra_rights(game, root, command):
+    assert game.b.command(f"!{root} {command}") == NO_PERMISSION
+    assert game.a.hangar("status").splitlines()[0] == "enabled: True"
+
+
 def test_status(game):
     save_two(game)
     status = dict(line.split(": ", 1) for line in game.a.hangar("status").splitlines())
@@ -267,6 +274,28 @@ def test_own_commands_are_not_blocked(game):
     assert a.command("!hangar list") == "Your hangar is empty."
     assert a.command("!h list") == "Your hangar is empty."
     assert VANILLA_BLOCKED not in [t for _, t in a.chat_since(before)]
+
+
+@pytest.mark.parametrize("root", ["h", "hanger"])
+def test_the_short_forms_run_every_hangar_command(game, root):
+    """They answer as !hangar does, quotes and the placement flag included"""
+    a = game.a
+    assert a.command(f"!{root}") == "Your hangar is empty."
+    game.paste("Alpha one")
+    saved_id(a.command(f"!{root} save Alpha one"))
+    assert a.command(f"!{root}") == a.command(f"!{root} list") == a.hangar("list")
+    assert a.command(f'!{root} info "Alpha ONE"') == a.hangar("info 1")
+    assert a.command(f"!{root} load 1 true") == "Loaded Alpha one from hangar."
+    assert a.command(f"!{root} undo") == a.hangar("undo")
+    saved_id(a.command(f"!{root} save Alpha one"))
+    assert a.command(f"!{root} remove 1") == "Removed Alpha one from hangar."
+    # Ends with no grid in the world: the next test's save by name could take it
+    game.paste("Alpha one")
+    saved_id(a.command(f"!{root} save Alpha one"))
+    assert a.command(f"!{root} delete 1") == "Removed Alpha one from hangar."
+    assert a.command(f"!{root} status") == a.hangar("status")
+    for command in ("nosuch", "remove", "info 9", 'info "a \\" b"'):
+        assert a.command(f"!{root} {command}") == a.hangar(command)
 
 
 def test_vanilla_grid_storage_is_patched(game):

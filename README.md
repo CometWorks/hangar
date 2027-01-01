@@ -126,6 +126,12 @@ while all grids of the load are still on the node the player is on and haven't s
 The first base each player loads after a server start ends with a reminder of the command,
 when undo is on.
 
+`!h` is short for `!hangar`, and `!hanger`, a common misspelling, works too. Both run the `!hangar`
+command of the same name and follow the rules of `!hangar`: the same ranks, and the same command
+rules of other plugins such as Essentials. A rule on the short form itself counts too, so a server
+that allows only listed commands has to allow both, for example `hangar` and `h`. `!hangar help`
+has the list of commands.
+
 Other server plugins can check or charge for a load through
 `ServerPlugin.HangarHooks.BeforeLoad`, which they set by reflection. Hangar calls it once
 the grid's spot is found, with the player's identity id, the zone the grid was saved in,
@@ -224,7 +230,7 @@ What it covers:
   config from before the options in `test_restart.py`)
 - Who may save what and how often: majority ownership, the slot, block and PCU limits,
   the save and load cooldowns, an enemy nearby, and the plugin switched off (`test_rules.py`)
-- The `!hangar` and `!h` commands: list, info, entry selectors, remove and delete,
+- The `!hangar`, `!h` and `!hanger` commands: list, info, entry selectors, remove and delete,
   status, enable and disable, permissions, bad input, two players' hangars, the
   blocking of other hangar commands, and the patches on the vanilla grid storage
   (`test_commands.py`)

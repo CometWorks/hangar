@@ -33,7 +33,7 @@ REPLY_TIMEOUT_S = 20.0
 QUIET_S = 1.0
 # Command replies come from the command's root, errors and Hangar's own chat
 # messages from its title
-ROOT_TITLES = {"hangar": "Hangar", "h": "Hangar", "hgprobe": "HangarProbe"}
+ROOT_TITLES = {"hangar": "Hangar", "hgprobe": "HangarProbe"}
 
 
 class Player:
@@ -68,6 +68,8 @@ class Player:
         """Sends a chat command and returns its reply. A reply of several
         messages comes back as their lines."""
         prefix = text.split()[0][1:]
+        if prefix in ("h", "hanger"):
+            prefix = "hangar"  # which runs the command and signs the reply
         senders = {prefix, ROOT_TITLES.get(prefix, "Hangar")}
         before = self.mark()
         self.api.send_chat(text)
