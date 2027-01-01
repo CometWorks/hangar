@@ -83,9 +83,9 @@ class Screen:
         text = self.log.read_text(encoding="utf-8", errors="replace")
         return [(int(s), d == "done", t.strip()) for s, d, t in ANSWER.findall(text)]
 
-    def raw_answers(self) -> list[tuple[bool, str]]:
-        """(done, text) of every answer to this player's raw messages"""
-        text = SERVER.log.read_text(encoding="utf-8", errors="replace")
+    def raw_answers(self, server=SERVER) -> list[tuple[bool, str]]:
+        """(done, text) of every answer of the server to this player's raw messages"""
+        text = server.log.read_text(encoding="utf-8", errors="replace")
         return [
             (d == "done", t.strip())
             for player, seq, d, t in SENT.findall(text)
@@ -115,13 +115,13 @@ class Screen:
         time.sleep(0.3)
         return answer
 
-    def send(self, data: bytes) -> tuple[bool, str]:
+    def send(self, data: bytes, server=SERVER) -> tuple[bool, str]:
         """Sends a raw message on the mod's channel, and returns the answer"""
-        count = len(self.raw_answers())
+        count = len(self.raw_answers(server))
         self.api.send_mod_message(CHANNEL, data)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
-            if answers := self.raw_answers()[count:]:
+            if answers := self.raw_answers(server)[count:]:
                 return answers[0]
             time.sleep(0.2)
         raise TimeoutError("No answer")

@@ -606,7 +606,7 @@ def test_screen_on_both_nodes(cluster):
         two.click(ui.REMOVE_BUTTON_AFTER_NEAR)
         done, text = two.act(lambda: two.click(ui.POPUP_REMOVE))
         assert (done, text) == (True, "Removed Screened from hangar.")
-        gone = one.send(request(ui.LOAD, entry))
+        gone = one.send(request(ui.LOAD, entry), NODES[0])
         assert gone == (False, "Your hangar is empty.")
     finally:
         one.close()
