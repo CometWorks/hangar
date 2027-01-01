@@ -1,7 +1,7 @@
 """What survives a server restart: the stored grids of both players, the
 cooldowns, and the config the commands and the options changed. And a broken
 config file, which keeps Hangar from loading rather than losing the index of
-stored grids.
+stored grids, and a storage that fails at the start.
 
 These tests restart the server and join the clients again; conftest.py runs
 them after the others.
@@ -14,6 +14,7 @@ import re
 import pytest
 
 from conftest import distance, saved_id
+from screen import Screen
 
 
 def test_hangar_and_config_survive_a_restart(game):
@@ -89,6 +90,37 @@ def test_a_config_from_before_the_options_behaves_the_same(game):
     saved_id(a.hangar("save From before"))
     assert a.hangar("load 1 true") == "Loaded From before from hangar."
     assert distance(game.grid("From before")["pos"], a.position()) < 45
+
+
+def test_the_screen_says_that_the_storage_failed(game):
+    """Without its storage Hangar is off. The chat commands say so, and the
+    mod's screen does in the same words."""
+    blobs = game.server.storage / "GridBlobs"
+    aside = blobs.with_name("GridBlobs.aside")
+
+    def restart(change) -> None:
+        for client in (game.a.client, game.b.client):
+            client.stop()
+        game.server.stop()
+        change()
+        game.server.start()
+        game.restart_clients()
+
+    def break_storage() -> None:
+        blobs.rename(aside)
+        blobs.write_text("A file where the folder belongs")
+
+    def repair_storage() -> None:
+        blobs.unlink()
+        aside.rename(blobs)
+
+    restart(break_storage)
+    try:
+        assert game.a.hangar("list") == "Hangar is not loaded."
+        assert Screen(game.a).open() == "Hangar is not loaded."
+    finally:
+        restart(repair_storage)
+    assert game.a.entries() == []
 
 
 def test_broken_config_keeps_hangar_unloaded(game):

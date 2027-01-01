@@ -214,7 +214,7 @@ fees and ranks are those of the commands. A command rule of another plugin, such
 that denies `!hangar` or one of its commands denies it in the screen too. The plugin takes the
 player from the network connection. The message has no player in it, and a grid is named by its full
 id, which is looked up among that player's own entries. The plugin answers up to 30 requests of a
-player in 10 seconds and ignores the rest.
+player in 10 seconds and ignores the rest. The screen only takes answers to its own requests.
 
 The messages go over network channel 47219 and are defined in `HangarProtocol.cs`. The plugin and
 the mod each have a copy of that file, because each is compiled from its own folder. Change both:
@@ -267,14 +267,16 @@ What it covers:
   status, enable and disable, permissions, bad input, two players' hangars, the
   blocking of other hangar commands, and the patches on the vanilla grid storage
   (`test_commands.py`)
-- Stored grids, cooldowns and config across a server restart, and a broken config file
+- Stored grids, cooldowns and config across a server restart, a storage that fails at the start,
+  and a broken config file
   (`test_restart.py`)
 - Safe zone blocks: a station refused while its zone is starting or on and stored once it is off,
   docked ships with and without the station, the undo, the `Store` hook, and loads at the edge of
   a zone and inside one (`test_safe_zone_block.py`)
 - The mod's screen: list, details, save, load, undo and remove with clicks and keys, the menu,
   the confirmation, "Load near me", and refusals for a full hangar, a cooldown and a denied
-  command. Forged requests for another player's grid, malformed ones and a flood
+  command. Forged requests for another player's grid, malformed ones and a flood, and answers the
+  screen didn't ask for
   (`test_screen.py`)
 - Two cluster nodes sharing one storage: entries, slot limit and cooldown across nodes, the
   mod's screen on both, and a node with legacy standalone entries (`test_cluster.py`)

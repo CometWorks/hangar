@@ -15,18 +15,27 @@ namespace HangarMod
         // A save or load goes through the storage, which on a cluster is on another computer
         private static readonly TimeSpan ActionTimeout = TimeSpan.FromSeconds(60);
 
+        // A load is answered, and then there may be a second answer on how to undo it
+        private const int MaxActionAnswers = 2;
+
+        // What HangarRow.Id always has
+        private const int IdLength = 32;
+
+        // Of the rows in the current list
         private readonly Dictionary<string, HangarDetails> details =
             new Dictionary<string, HangarDetails>();
 
-        private int lastSeq;
+        // Starts anywhere, so an answer meant for something else doesn't have the number of a request
+        private int lastSeq = Guid.NewGuid().GetHashCode() & 0x3FFFFFFF;
         private int pendingSeq;
         private HangarVerb pendingVerb;
+        private string pendingText;
         private DateTime deadline;
         private bool listWanted;
 
-        // The last save, load, undo or remove: its answers go to the note, also late and further ones
+        // The last save, load, undo or remove: its answers go to the note, also late ones
         private int actionSeq;
-        private bool actionAnswered;
+        private int actionAnswers;
 
         private string infoAskedFor;
 
@@ -92,7 +101,7 @@ namespace HangarMod
             Note = null;
             Ask(verb, text, nearPlayer);
             actionSeq = lastSeq;
-            actionAnswered = false;
+            actionAnswers = 0;
         }
 
         /// <summary>Each frame while the screen is open: asks for what is missing</summary>
@@ -116,32 +125,56 @@ namespace HangarMod
 
         public void Receive(HangarAnswer answer)
         {
-            var awaited = answer.Seq == pendingSeq;
-            if (awaited)
-                pendingSeq = 0;
-
             if (answer.Version != HangarProtocol.Version)
             {
                 answer.Done = false;
+                answer.Listed = false;
+                answer.Details = null;
                 answer.Text =
                     "The Hangar mod and this server's Hangar plugin are of different versions. Use !hangar in chat.";
             }
 
+            if (!IsExpected(answer))
+                return;
+            if (answer.Seq == pendingSeq)
+                pendingSeq = 0;
+
+            // An empty list doesn't survive the serializer
+            if (answer.Rows == null)
+                answer.Rows = new List<HangarRow>();
+            answer.Rows.RemoveAll(row =>
+                row == null || row.Id == null || row.Id.Length != IdLength
+            );
+
             HangarSession.Log(Describe(answer));
             if (answer.Listed)
-            {
-                if (awaited)
-                    ShowList(answer);
-            }
+                ShowList(answer);
             else if (answer.Details != null)
-            {
-                if (answer.Details.Id != null)
-                    details[answer.Details.Id] = answer.Details;
-            }
+                details[answer.Details.Id] = answer.Details;
             else if (answer.Seq == actionSeq)
                 ShowNote(answer.Text, answer.Done);
-            else if (awaited)
+            else
                 Refuse(answer.Text);
+        }
+
+        /// <summary>
+        /// The screen only takes answers to its own requests: the one it waits for, and the last action
+        /// </summary>
+        private bool IsExpected(HangarAnswer answer)
+        {
+            var isText = !answer.Listed && answer.Details == null;
+            if (actionSeq != 0 && answer.Seq == actionSeq)
+                return isText && actionAnswers < MaxActionAnswers;
+            if (pendingSeq == 0 || answer.Seq != pendingSeq)
+                return false;
+            // Text instead of what was asked for is a refusal
+            return isText
+                || (answer.Listed && pendingVerb == HangarVerb.List)
+                || (
+                    !answer.Listed
+                    && pendingVerb == HangarVerb.Info
+                    && answer.Details.Id == pendingText
+                );
         }
 
         private static string Describe(HangarAnswer answer)
@@ -152,7 +185,7 @@ namespace HangarMod
                 + (
                     answer.Listed
                         ? "list of "
-                            + (answer.Rows == null ? 0 : answer.Rows.Count)
+                            + answer.Rows.Count
                             + ", limit "
                             + answer.Limit
                             + ", near choice "
@@ -166,9 +199,8 @@ namespace HangarMod
         {
             var selectedId = Selected == null ? null : Selected.Id;
             Rows.Clear();
-            // An empty list doesn't survive the serializer
-            if (answer.Rows != null)
-                Rows.AddRange(answer.Rows);
+            Rows.AddRange(answer.Rows);
+            details.Clear();
             Listed = true;
             ListRefusal = null;
             Limit = answer.Limit;
@@ -180,12 +212,12 @@ namespace HangarMod
 
         private void ShowNote(string text, bool done)
         {
-            // After a load there may be a second answer, on how to undo it
-            Note = actionAnswered ? Note + " " + text : text;
+            var first = actionAnswers++ == 0;
+            // Refresh has emptied the note before a late second answer
+            Note = first || Note == null ? text : Note + " " + text;
             NoteIsRefusal = !done;
-            if (!actionAnswered && done)
+            if (first && done)
                 listWanted = true;
-            actionAnswered = true;
         }
 
         private void Refuse(string text)
@@ -220,6 +252,7 @@ namespace HangarMod
         {
             pendingSeq = ++lastSeq;
             pendingVerb = verb;
+            pendingText = text;
             var wait =
                 verb == HangarVerb.List || verb == HangarVerb.Info ? ReadTimeout : ActionTimeout;
             deadline = DateTime.UtcNow + wait;

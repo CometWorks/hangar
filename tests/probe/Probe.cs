@@ -38,9 +38,122 @@ public class Probe : IPlugin
     public void Init(object gameInstance) =>
         ServerCommands.Register(Assembly.GetExecutingAssembly(), typeof(ProbeCommands));
 
-    public void Update() { }
+    private bool watching;
+
+    // Not in Init, where Hangar may not be loaded yet
+    public void Update()
+    {
+        if (watching)
+            return;
+        watching = true;
+        ScreenAnswers.Watch();
+    }
 
     public void Dispose() { }
+}
+
+// What Hangar answers to the mod's screen: written to the server's output, as the mod writes what
+// the screen takes, and sent without a request for the tests of what the screen does then
+public static class ScreenAnswers
+{
+    private const BindingFlags Any =
+        BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+
+    /// <summary>Adds a row without a proper id to each list</summary>
+    public static bool AddBadRow;
+
+    private static Type Find(string name) =>
+        AppDomain
+            .CurrentDomain.GetAssemblies()
+            .Where(a => a.GetType("ServerPlugin.HangarStorage") != null)
+            .Select(a => a.GetType(name))
+            .FirstOrDefault(t => t != null);
+
+    private static object Field(object target, string name) =>
+        target.GetType().GetField(name, Any).GetValue(target);
+
+    private static void Set(object target, string name, object value) =>
+        target.GetType().GetField(name, Any).SetValue(target, value);
+
+    public static void Watch()
+    {
+        var send = Find("ServerPlugin.HangarScreen")?.GetMethod("Send", Any);
+        if (send != null)
+            new Harmony("HangarProbe.Answers").Patch(
+                send,
+                prefix: new HarmonyMethod(typeof(ScreenAnswers), nameof(AddRow)),
+                postfix: new HarmonyMethod(typeof(ScreenAnswers), nameof(Write))
+            );
+    }
+
+    public static void AddRow(object answer)
+    {
+        if (AddBadRow && (bool)Field(answer, "Listed"))
+            ((IList)Field(answer, "Rows")).Add(Row("short", "Bad row"));
+    }
+
+    public static void Write(object answer, ulong ___steamId)
+    {
+        var rows = (IList)Field(answer, "Rows");
+        var details = Field(answer, "Details");
+        var what =
+            (bool)Field(answer, "Listed") ? $"list of {rows.Count}"
+            : details != null ? $"details of {Field(details, "Id")}"
+            : Field(answer, "Text");
+        var done = (bool)Field(answer, "Done") ? "done" : "refused";
+        Console.WriteLine(
+            $"Hangar probe: answer to {___steamId} {Field(answer, "Seq")} {done}: {what}"
+        );
+    }
+
+    private static object Row(string id, string name)
+    {
+        var row = Activator.CreateInstance(Find("HangarMod.HangarRow"));
+        Set(row, "Id", id);
+        Set(row, "Name", name);
+        return row;
+    }
+
+    public static void Send(ulong steamId, int seq, string kind, string id)
+    {
+        var protocol = Find("HangarMod.HangarProtocol");
+        var type = Find("HangarMod.HangarAnswer");
+        var answer = Activator.CreateInstance(type);
+        Set(answer, "Tag", protocol.GetField("AnswerTag").GetValue(null));
+        Set(
+            answer,
+            "Version",
+            kind == "version" ? 99 : protocol.GetField("Version").GetValue(null)
+        );
+        Set(answer, "Seq", seq);
+        Set(answer, "Done", true);
+        switch (kind)
+        {
+            case "list":
+                var rows = (IList)Activator.CreateInstance(type.GetField("Rows").FieldType);
+                rows.Add(Row(id, "Not asked for"));
+                Set(answer, "Listed", true);
+                Set(answer, "Rows", rows);
+                break;
+            case "details":
+                var details = Activator.CreateInstance(Find("HangarMod.HangarDetails"));
+                Set(details, "Id", id);
+                Set(details, "Owner", "Not asked for");
+                Set(answer, "Details", details);
+                break;
+            default:
+                Set(answer, "Text", "Not asked for");
+                break;
+        }
+        var toBinary = typeof(IMyUtilities)
+            .GetMethod(nameof(IMyUtilities.SerializeToBinary))
+            .MakeGenericMethod(type);
+        MyAPIGateway.Multiplayer.SendMessageTo(
+            (ushort)protocol.GetField("Channel").GetValue(null),
+            (byte[])toBinary.Invoke(MyAPIGateway.Utilities, new[] { answer }),
+            steamId
+        );
+    }
 }
 
 [CommandRoot("hgprobe", "HangarProbe", "Hangar test hooks")]
@@ -570,6 +683,25 @@ public sealed class ProbeCommands : CommandModule
     {
         ((HashSet<ulong>)Get(Storage, "reminded")).Clear();
         return "Probe forgetreminders: done";
+    }
+
+    [Command("answer", "Sends the mod's screen an answer: list, details, text or version.")]
+    [Permission(MyPromoteLevel.Admin)]
+    public string Answer(ulong steamId, int seq, string kind, string id)
+    {
+        ScreenAnswers.Send(steamId, seq, kind, id);
+        return "Probe answer: sent";
+    }
+
+    [Command(
+        "badrow",
+        "Adds a row without a proper id to the lists for the mod's screen: on or off."
+    )]
+    [Permission(MyPromoteLevel.Admin)]
+    public string BadRow(string mode)
+    {
+        ScreenAnswers.AddBadRow = mode == "on";
+        return "Probe badrow: " + mode;
     }
 
     private static string denied;

@@ -216,7 +216,7 @@ def test_forged_requests_for_another_players_grid(game):
     for verb in (ui.INFO, ui.LOAD, ui.REMOVE):
         refused = b.send(request(verb, entry))
         assert refused == (False, f"No hangar entry matches '{entry}'.")
-    assert b.send(request(ui.LIST))[1].startswith("list of 1,")
+    assert b.send(request(ui.LIST)) == (True, "list of 1")
     assert game.a.entries() == ["Not for B"]
     assert game.b.entries() == ["B's own"]
     assert game.grid("Not for B")["count"] == 0
@@ -255,24 +255,56 @@ def test_another_version_of_the_mod_is_told(game):
     assert not done and "different versions" in text
 
 
+def test_the_screen_only_takes_answers_to_its_own_requests(game, screen):
+    store(game, "Shown 1", "Shown 2")
+    first, second = game.a.entry_id(1), game.a.entry_id(2)
+    count = len(screen.answers())
+    screen.open()
+    screen.wait_answer(count, lambda t: t == f"details of {first}")
+    taken = screen.answers()
+    last = taken[-1][0]
+    for seq in (0, ui.RAW_SEQ, last - 1, last, last + 1):
+        for kind in ("list", "details", "text", "version"):
+            reply = game.a.probe("answer", game.a.steam_id, seq, kind, second)
+            assert reply == "Probe answer: sent"
+    time.sleep(1)
+    assert screen.answers() == taken
+
+    # Row 2 is still there, and its details are still to be asked for
+    screen.click(screen.row(2))
+    screen.wait_answer(len(taken), lambda t: t == f"details of {second}")
+    done, text = screen.act(lambda: screen.click(ui.LOAD_BUTTON))
+    assert done and text.startswith("Loaded Shown 2 from hangar"), text
+    assert game.a.entries() == ["Shown 1"]
+
+
+def test_a_row_without_a_proper_id_is_left_out(game, screen):
+    store(game, "Proper")
+    assert game.a.probe("badrow on") == "Probe badrow: on"
+    try:
+        assert screen.open().startswith("list of 1,")
+    finally:
+        assert game.a.probe("badrow off") == "Probe badrow: off"
+
+
 def test_other_messages_on_the_channel_are_ignored(game):
     screen = Screen(game.b)
-    count = len(screen.answers())
+    count = len(screen.raw_answers())
     for data in (b"", b"\xff" * 64, b"\x0a\xff", request(ui.LIST, tag="Other mod")):
         screen.api.send_mod_message(ui.CHANNEL, data)
     screen.api.send_mod_message(ui.CHANNEL, request(ui.LIST, "x" * 4000))
     time.sleep(2)
-    assert len(screen.answers()) == count
+    assert len(screen.raw_answers()) == count
     assert screen.send(request(ui.LIST))[1].startswith("list of 0")
 
 
 def test_a_flood_is_cut_off(game):
     screen = Screen(game.b)
     time.sleep(10)
-    count = len(screen.answers())
+    count = len(screen.raw_answers())
     for _ in range(50):
         screen.api.send_mod_message(ui.CHANNEL, request(ui.LIST))
     time.sleep(1)
-    assert len(screen.answers()) - count == 30
+    assert len(screen.raw_answers()) - count == 30
     time.sleep(10)
     assert screen.send(request(ui.LIST))[1].startswith("list of 0")

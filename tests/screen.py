@@ -1,14 +1,16 @@
 """The Hangar mod's screen on a test client, used as a player does: /hangar in
-chat, clicks and keys. What the plugin answered is read from the client's log,
-where the mod writes each answer. Also sends the mod's requests without the
-screen, as a modified client could."""
+chat, clicks and keys. What the screen was answered is read from the client's
+log, where the mod writes each answer it takes. Also sends the mod's requests
+without the screen, as a modified client could. The screen ignores those
+answers, so they are read from the server's output, where the probe writes
+every answer."""
 
 from __future__ import annotations
 
 import re
 import time
 
-from session import Player
+from session import SERVER, Player
 
 CHANNEL = 47219
 LIST, INFO, SAVE, LOAD, UNDO, REMOVE = range(6)
@@ -29,6 +31,9 @@ POPUP_CANCEL = (950, 608)
 MENU_ITEM = 44
 
 ANSWER = re.compile(r"Hangar mod: answer (\d+) (done|refused): (.*)")
+SENT = re.compile(r"Hangar probe: answer to (\d+) (\d+) (done|refused): (.*)")
+# The request number of the messages sent without the screen
+RAW_SEQ = 1
 
 
 def _varint(value: int) -> bytes:
@@ -43,7 +48,7 @@ def request(
     verb: int,
     text: str = "",
     near: bool = False,
-    seq: int = 1,
+    seq: int = RAW_SEQ,
     tag: str = "HangarRequest",
     version: int = 1,
 ) -> bytes:
@@ -74,9 +79,18 @@ class Screen:
     # --- answers -------------------------------------------------------------
 
     def answers(self) -> list[tuple[int, bool, str]]:
-        """(seq, done, text) of every answer this client got"""
+        """(seq, done, text) of every answer this client's screen took"""
         text = self.log.read_text(encoding="utf-8", errors="replace")
         return [(int(s), d == "done", t.strip()) for s, d, t in ANSWER.findall(text)]
+
+    def raw_answers(self) -> list[tuple[bool, str]]:
+        """(done, text) of every answer to this player's raw messages"""
+        text = SERVER.log.read_text(encoding="utf-8", errors="replace")
+        return [
+            (d == "done", t.strip())
+            for player, seq, d, t in SENT.findall(text)
+            if (int(player), int(seq)) == (self.player.steam_id, RAW_SEQ)
+        ]
 
     def wait_answer(self, count: int, match=lambda text: True, timeout: float = 30.0):
         """The first answer after the first count ones whose text matches"""
@@ -103,9 +117,14 @@ class Screen:
 
     def send(self, data: bytes) -> tuple[bool, str]:
         """Sends a raw message on the mod's channel, and returns the answer"""
-        count = len(self.answers())
+        count = len(self.raw_answers())
         self.api.send_mod_message(CHANNEL, data)
-        return self.wait_answer(count)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if answers := self.raw_answers()[count:]:
+                return answers[0]
+            time.sleep(0.2)
+        raise TimeoutError("No answer")
 
     # --- the screen ----------------------------------------------------------
 
