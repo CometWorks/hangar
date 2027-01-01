@@ -59,6 +59,14 @@ def _player(steam_id: int, identity_id: int, name: str) -> str:
     )
 
 
+def _mod(published_id: int) -> str:
+    return (
+        f'<ModItem FriendlyName="Hangar"><Name>{published_id}.sbm</Name>'
+        f"<PublishedFileId>{published_id}</PublishedFileId>"
+        "<PublishedServiceName>Steam</PublishedServiceName></ModItem>"
+    )
+
+
 def _insert(text: str, tag: str, content: str) -> str:
     """Puts content at the start of the first <tag> element, opening an empty
     <tag /> if need be"""
@@ -79,9 +87,14 @@ def _set(text: str, name: str, value: str) -> str:
     return text.replace("</Settings>", f"<{name}>{value}</{name}></Settings>", 1)
 
 
-def prepare(template: Path, world: Path, players: dict[int, tuple[int, str]]) -> None:
+def prepare(
+    template: Path,
+    world: Path,
+    players: dict[int, tuple[int, str]],
+    mods: tuple[int, ...] = (),
+) -> None:
     """A fresh copy of the template world with the players (steam id ->
-    (identity id, name))"""
+    (identity id, name)) and the mods of these Workshop ids"""
     if world.exists():
         shutil.rmtree(world)
     shutil.copytree(template, world)
@@ -93,6 +106,8 @@ def prepare(template: Path, world: Path, players: dict[int, tuple[int, str]]) ->
         text = path.read_text(encoding="utf-8")
         for key, value in SETTINGS.items():
             text = _set(text, key, value)
+        if mods:
+            text = _insert(text, "Mods", "".join(_mod(i) for i in mods))
         if name == "Sandbox.sbc":
             identities = {i: n for i, n in players.values()}
             text = _insert(

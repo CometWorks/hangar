@@ -21,9 +21,11 @@ import time
 import pytest
 
 import rig
+import screen as ui
 import session
 import world
 from conftest import KEEP, distance, saved_id, wait_until
+from screen import Screen, request
 from session import CLIENT_A, CLIENT_A2, NODES, Player
 
 SITE = (20000.0, 0.0, -20000.0)
@@ -574,6 +576,41 @@ def test_remove_on_the_other_node(cluster):
     assert a2.hangar("remove", entry_id) == "Removed Removed elsewhere from hangar."
     assert a1.hangar("list") == "Your hangar is empty."
     assert a1.hangar("load", entry_id) == "Your hangar is empty."
+
+
+def test_screen_on_both_nodes(cluster):
+    """The mod's screen: a grid saved on one node is in the other's list, and
+    loads, is taken back and removed there (SE-3451)"""
+    a1, a2 = cluster.a1, cluster.a2
+    cluster.configure(LoadUndoSeconds=600, DefaultLoadMode="OriginalPosition")
+    cluster.paste(a1, "Screened")
+    one, two = Screen(a1), Screen(a2)
+    undo = (ui.UNDO_BUTTON[0] + 225, ui.UNDO_BUTTON[1])  # Load near me is there
+    try:
+        one.open()
+        one.type_name("Screened")
+        done, text = one.act(lambda: one.click(ui.SAVE_BUTTON))
+        assert done and saved_id(text)
+        assert cluster.grid(a1, "Screened") == 0
+
+        assert two.open().startswith("list of 1,")
+        done, text = two.act(lambda: two.click(ui.LOAD_BUTTON))
+        assert done and text.startswith("Loaded Screened from hangar"), text
+        assert cluster.grid(a2, "Screened") == 1
+        done, text = two.act(lambda: two.click(undo))
+        assert done and text.startswith("Undone: Screened is back"), text
+        assert cluster.grid(a2, "Screened") == 0
+
+        # The first node's screen still shows the list of before the load
+        entry = a1.entry_id()
+        two.click(ui.REMOVE_BUTTON_AFTER_NEAR)
+        done, text = two.act(lambda: two.click(ui.POPUP_REMOVE))
+        assert (done, text) == (True, "Removed Screened from hangar.")
+        gone = one.send(request(ui.LOAD, entry))
+        assert gone == (False, "Your hangar is empty.")
+    finally:
+        one.close()
+        two.close()
 
 
 # A standalone Hangar.cfg with one stored entry and a cooldown

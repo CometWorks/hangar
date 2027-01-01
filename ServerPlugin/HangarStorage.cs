@@ -24,6 +24,9 @@ using VRageMath;
 
 namespace ServerPlugin;
 
+/// <summary>A command's reply to its player; done: Hangar did what was asked, the text is no refusal</summary>
+public delegate void HangarReply(string text, bool done = false);
+
 public sealed class HangarStorage
 {
     internal const string BlobDirectoryName = "GridBlobs";
@@ -186,7 +189,7 @@ public sealed class HangarStorage
     public void ReleaseClaims(
         ulong steamId,
         string entryIdPrefix,
-        Action<string> reply,
+        HangarReply reply,
         bool inPlace = false
     ) =>
         Run(
@@ -262,15 +265,22 @@ public sealed class HangarStorage
     private void End(ulong steamId) => busy.Remove(steamId);
 
     // Ends the player's command with a reply, and logs what the store threw
-    private void Finish(ulong steamId, Action<string> reply, string text, Exception failure)
+    private void Finish(
+        ulong steamId,
+        HangarReply reply,
+        string text,
+        Exception failure,
+        bool done = false
+    )
     {
         End(steamId);
         if (failure != null)
         {
             plugin.Log.Error(failure, "Hangar storage failed");
             text = "Hangar storage failed, try again in a moment.";
+            done = false;
         }
-        reply(text);
+        reply(text, done);
     }
 
     // The entries the player sees, oldest first: their own, less those a load has claimed
@@ -354,7 +364,7 @@ public sealed class HangarStorage
         string ownerName,
         MyCharacter character,
         string gridNameOrEntityId,
-        Action<string> reply
+        HangarReply reply
     )
     {
         if (!Config.Enabled)
@@ -419,7 +429,7 @@ public sealed class HangarStorage
                                 Settle(
                                     snapshot,
                                     kept: false,
-                                    () => Finish(steamId, reply, saved, null)
+                                    () => Finish(steamId, reply, saved, null, done: true)
                                 );
                             else
                                 Finish(steamId, reply, stored?.Error ?? saved, storeFailure);
@@ -427,7 +437,7 @@ public sealed class HangarStorage
                         }
                         Land(
                             snapshot,
-                            landed => Finish(steamId, reply, landed ? saved : Moved, null)
+                            landed => Finish(steamId, reply, landed ? saved : Moved, null, landed)
                         );
                     }
                 );
@@ -905,7 +915,7 @@ public sealed class HangarStorage
         string selector,
         bool nearPlayer,
         IReadOnlyList<BoundingSphereD> spheres,
-        Action<string> reply
+        HangarReply reply
     )
     {
         if (!Config.Enabled)
@@ -1003,10 +1013,11 @@ public sealed class HangarStorage
                     $"forget loaded entry {entry.Id} of {steamId}",
                     () => Forget(steamId, entry, fetched.Token, undo)
                 );
-                Finish(steamId, reply, text, null);
+                Finish(steamId, reply, text, null, done: true);
                 if (undo != null && UndoAllowed(undo) && reminded.Add(steamId))
                     reply(
-                        $"If {entry.GridName} came back wrong, !hangar undo puts it back into your hangar, at the spot it was saved, for the next {Span(Config.LoadUndoSeconds)}."
+                        $"If {entry.GridName} came back wrong, !hangar undo puts it back into your hangar, at the spot it was saved, for the next {Span(Config.LoadUndoSeconds)}.",
+                        done: true
                     );
             }
         );
@@ -1215,7 +1226,7 @@ public sealed class HangarStorage
     /// go as they are now, moved back by what the load moved them, so nothing taken out of them since
     /// comes back twice. Like a save it takes no cooldown and may take a slot past the limit.
     /// </summary>
-    public void UndoLoad(ulong steamId, string ownerName, Action<string> reply)
+    public void UndoLoad(ulong steamId, string ownerName, HangarReply reply)
     {
         if (!Config.Enabled)
         {
@@ -1333,7 +1344,8 @@ public sealed class HangarStorage
                                     landed
                                         ? $"Undone: {last.GridName} is back in your hangar, at the spot it was saved."
                                         : Moved,
-                                    null
+                                    null,
+                                    landed
                                 )
                         );
                     }
@@ -1343,7 +1355,7 @@ public sealed class HangarStorage
     }
 
     /// <summary>Deletes a stored entry and its blob, and replies on the game thread</summary>
-    public void RemovePlayerEntry(ulong steamId, string selector, Action<string> reply)
+    public void RemovePlayerEntry(ulong steamId, string selector, HangarReply reply)
     {
         if (!Begin(steamId, out var error))
         {
@@ -1366,17 +1378,17 @@ public sealed class HangarStorage
                             out var why
                         )
                     )
-                        return why;
+                        return (why, false);
                     var id = entry.Id;
                     state.Entries.RemoveAll(e => e.Id == id);
                     if (!await store.ReplacePlayer(steamId, state))
                         continue;
                     await store.DeleteBlob(entry.BlobPath);
-                    return $"Removed {entry.GridName} from hangar.";
+                    return ($"Removed {entry.GridName} from hangar.", true);
                 }
-                return "Hangar is busy, try again in a moment.";
+                return ("Hangar is busy, try again in a moment.", false);
             },
-            (text, failure) => Finish(steamId, reply, text, failure)
+            (result, failure) => Finish(steamId, reply, result.Item1, failure, result.Item2)
         );
     }
 
@@ -1916,7 +1928,7 @@ public sealed class HangarStorage
             : DateTimeOffset.MinValue;
     }
 
-    private static string FormatDate(string value)
+    internal static string FormatDate(string value)
     {
         var parsed = ParseDate(value);
         return parsed == DateTimeOffset.MinValue ? "unknown" : parsed.ToString("u");

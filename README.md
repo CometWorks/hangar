@@ -1,6 +1,7 @@
 # Hangar
 
-Server-only Space Engineers plugin for Magnetar.
+Space Engineers server plugin for Magnetar: players store their grids in a hangar and load them
+again later. An optional mod adds a screen to the chat commands.
 
 ## Prerequisites
 
@@ -13,8 +14,8 @@ Server-only Space Engineers plugin for Magnetar.
 
 - `ServerPlugin` - Magnetar plugin entry point and server runtime code.
 - `Shared` - common plugin helpers and interfaces.
-
-This repository builds only the Magnetar server plugin.
+- `Mod` - the Hangar mod with the screen. The game compiles its scripts, so it isn't in the
+  solution and the build doesn't touch it.
 
 ## Build
 
@@ -189,6 +190,36 @@ are present. This version does not migrate them. Keep the original standalone
 config and grid blobs intact; start with an empty cluster Hangar or migrate the
 data separately before enabling the plugin there.
 
+## The Hangar mod
+
+`Mod/` is a world mod with a screen for the grids a player has in the hangar. `/hangar` in chat
+opens it. The plugin works the same without the mod, and the chat commands stay available with it.
+
+- The table lists what `!hangar list` does, and the panel next to it has the details from
+  `!hangar info` for the selected grid.
+- Buttons load, remove and refresh, and undo the last load. The same actions are in the menu of a
+  right click. Remove asks for confirmation.
+- "Load near me" is there only when `PlayersMayChooseLoadPlace` is on and the grid would otherwise
+  come back somewhere else, because of `DefaultLoadMode` or `AdminSafeZonesOnly`.
+- Save takes the name typed into the field, or the grid the player looks at when it is empty.
+- What the plugin answers is shown in the screen, a refusal in its own words.
+
+Players need the mod, so it has to be in the world's mod list. It isn't on the Workshop yet.
+
+The mod only shows the screen and sends requests. For each request the plugin runs the `!hangar`
+command of the same name through the Plugin SDK's command dispatcher, so the limits, cooldowns,
+fees and ranks are those of the commands. A command rule of another plugin, such as Essentials,
+that denies `!hangar` or one of its commands denies it in the screen too. The plugin takes the
+player from the network connection. The message has no player in it, and a grid is named by its full
+id, which is looked up among that player's own entries. The plugin answers up to 30 requests of a
+player in 10 seconds and ignores the rest.
+
+The messages go over network channel 47219 and are defined in `HangarProtocol.cs`. The plugin and
+the mod each have a copy of that file, because each is compiled from its own folder. Change both:
+`tests/test_protocol.py` fails when they differ. A change that the other side would misread needs
+a new `HangarProtocol.Version`; a mod and a plugin of different versions tell the player to use
+the chat commands.
+
 ## Development and deployment
 
 Load the working copy through a Magnetar development folder: start Magnetar with `-sources`
@@ -239,8 +270,12 @@ What it covers:
 - Safe zone blocks: a station refused while its zone is starting or on and stored once it is off,
   docked ships with and without the station, the undo, the `Store` hook, and loads at the edge of
   a zone and inside one (`test_safe_zone_block.py`)
-- Two cluster nodes sharing one storage: entries, slot limit and cooldown across nodes,
-  and a node with legacy standalone entries (`test_cluster.py`)
+- The mod's screen: list, details, save, load, undo and remove with clicks and keys, the menu,
+  the confirmation, "Load near me", and refusals for a full hangar, a cooldown and a denied
+  command. Forged requests for another player's grid, malformed ones and a flood
+  (`test_screen.py`)
+- Two cluster nodes sharing one storage: entries, slot limit and cooldown across nodes, the
+  mod's screen on both, and a node with legacy standalone entries (`test_cluster.py`)
 - Admin safe zones only: saving and loading outside a zone, a grid back in its own zone
   or pulled into another one, a zone too small for it, and the `BeforeLoad` and `Store` hooks
   (`test_zones.py`)
@@ -250,7 +285,7 @@ run; each test pastes its own grids at a spot of its own. `tests/probe` is a tes
 server plugin the server loads next to Hangar: it reports grids, owners and inventories
 on the server, changes the plugin config and stored cooldowns at runtime, and seats,
 moves and connects things the clients can't, so the tests need no restart for each
-config.
+config. It also lets the server load the mod from this working copy.
 
 The cluster tests run two Magnetar servers with `CLUSTER_NODE_ID` and one
 `CLUSTER_SHARED_ROOT`, which is what puts Hangar into its cluster storage mode. There is
@@ -273,8 +308,8 @@ its hub plugins with. `HG_SKIP_CLUSTER=1` leaves out the cluster tests.
 
 A full run takes about 25 minutes, a third of it the server restarts and the cluster
 nodes. `tests/rig.py` lists the environment variables that point the rig at other
-installations and working copies. To keep the server and clients running between runs
-while you work on a test:
+installations and working copies. `tests/screenshots.py` takes pictures of the screen. To keep
+the server and clients running between runs while you work on a test:
 
 ```bash
 uv run python tests/session.py start

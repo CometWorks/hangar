@@ -100,6 +100,7 @@ public class Plugin : IPlugin, ICommonPlugin
             if (_initialized)
             {
                 Log.Debug("Disposing");
+                HangarScreen.Dispose();
                 GridSpheres.Dispose();
                 StoresInFlight.Dispose();
                 if (_config != null)
@@ -168,6 +169,9 @@ public class Plugin : IPlugin, ICommonPlugin
 
     private void CustomUpdate()
     {
+        // Also while Hangar is disabled: the screen then shows that, as the commands do
+        HangarScreen.Listen();
+
         if (!_config.Enabled)
             return;
 

@@ -572,6 +572,40 @@ public sealed class ProbeCommands : CommandModule
         return "Probe forgetreminders: done";
     }
 
+    private static string denied;
+
+    // A prefix on the host's command dispatcher, as Essentials has one for its command rules
+    public static bool DenyPrefix(
+        string message,
+        in CommandCaller caller,
+        ICommandResponder responder,
+        ref bool __result
+    )
+    {
+        if (
+            string.IsNullOrEmpty(denied)
+            || !(message + " ").StartsWith("!" + denied + " ", StringComparison.OrdinalIgnoreCase)
+        )
+            return true;
+        responder.Send(CommandReply.Error($"!{denied} is denied here."), caller);
+        __result = true;
+        return false;
+    }
+
+    [Command("deny", "Denies a command to everyone, or none again: a command path or off.")]
+    [Permission(MyPromoteLevel.Admin)]
+    public string Deny(params string[] path)
+    {
+        if (denied == null)
+            new Harmony("HangarProbe.Deny").Patch(
+                AccessTools.Method(typeof(CommandDispatcher), nameof(CommandDispatcher.Handle)),
+                prefix: new HarmonyMethod(typeof(ProbeCommands), nameof(DenyPrefix))
+            );
+        var command = string.Join(" ", path);
+        denied = command == "off" ? "" : command;
+        return "Probe deny: " + command;
+    }
+
     // refuse: the hook refuses every load; allow: it lets them through; off: no hook. Both
     // record the last call, which `hook last` shows.
     [Command("hook", "Sets Hangar's BeforeLoad hook: refuse, allow, off or last.")]
