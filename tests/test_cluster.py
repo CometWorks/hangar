@@ -56,8 +56,8 @@ class Cluster:
         reply = player.probe("grid", f'"{name}"')
         return int(reply.removeprefix("Probe grid: count=").split()[0])
 
-    def paste(self, player: Player, name: str) -> None:
-        xml = world.blueprint(world.grid_xml(name, world.ship()))
+    def paste(self, player: Player, name: str, static: bool = False) -> None:
+        xml = world.blueprint(world.grid_xml(name, world.ship(), static=static))
         x, y, z = SITE
         player.paste(xml, (x, y, z - 30.0 - 15.0 * next(self.pasted)))
         wait_until(lambda: self.grid(player, name), 15, f"the paste of {name}")
@@ -583,7 +583,7 @@ def test_screen_on_both_nodes(cluster):
     loads, is taken back and removed there (SE-3451)"""
     a1, a2 = cluster.a1, cluster.a2
     cluster.configure(LoadUndoSeconds=600, DefaultLoadMode="OriginalPosition")
-    cluster.paste(a1, "Screened")
+    cluster.paste(a1, "Screened", static=True)  # only a base can be undone
     one, two = Screen(a1), Screen(a2)
     undo = (ui.UNDO_BUTTON[0] + 225, ui.UNDO_BUTTON[1])  # Load near me is there
     try:

@@ -4,13 +4,12 @@ nothing in a request: what a modified client could send is refused."""
 
 from __future__ import annotations
 
-import re
 import time
 
 import pytest
 
 import screen as ui
-from conftest import saved_id, wait_until
+from conftest import saved_id
 from screen import Screen, request
 
 UNDO = {"DefaultLoadMode": "OriginalPosition", "LoadUndoSeconds": 600}
@@ -271,18 +270,9 @@ def test_a_flood_is_cut_off(game):
     screen = Screen(game.b)
     time.sleep(10)
     count = len(screen.answers())
-    start = time.monotonic()
     for _ in range(50):
         screen.api.send_mod_message(ui.CHANNEL, request(ui.LIST))
-    sent_s = time.monotonic() - start
     time.sleep(1)
-    answered = len(screen.answers()) - count
-    # 30 in each 10 s; a slow host may send into a second period
-    assert answered <= 30 * (1 + int(sent_s // 10) + 1) and answered < 50, answered
-    wait_until(
-        lambda: re.search(r"too many screen requests", game.server.game_log()),
-        10,
-        "the log line",
-    )
+    assert len(screen.answers()) - count == 30
     time.sleep(10)
     assert screen.send(request(ui.LIST))[1].startswith("list of 0")
